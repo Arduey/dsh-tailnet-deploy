@@ -1,0 +1,64 @@
+# DSH Easy Deploy — Caddy gateway for Tailscale Serve.
+#
+# Derived from upstream runzhliu/deepseek-harness-docker config/Caddyfile.lan
+# (commit f805de1c63f9f605726b66bb142f5e2a35a6f014) with two deliberate
+# changes for the VPN topology:
+#   1. Listens on plain HTTP inside the container (Caddy port 8080, published
+#      only on host 127.0.0.1). Tailscale Serve terminates TLS on the tailnet.
+#   2. The site address is :8080 with an explicit Host guard against
+#      DSH_PUBLIC_HOST instead of a LAN IP + `tls internal`.
+#
+# Environment variables are provided by the vpn-gateway service:
+#   DSH_PUBLIC_HOST            Tailscale MagicDNS name (no scheme/port)
+#   DSH_GATEWAY_USERNAME       Basic Auth username
+#   DSH_GATEWAY_PASSWORD_HASH  Caddy bcrypt hash, single-quoted in compose.env
+#
+# PENDING REAL-SERVER VERIFICATION:
+#   - Host guard behavior when Tailscale Serve proxies the request.
+#   - WebSocket upgrade for /novnc-* through Serve -> Caddy -> 6080.
+#   - DSH accepts the forwarded Host against --trusted-host and emits a cookie.
+
+{
+	auto_https off
+}
+
+:8080 {
+	# Reject any Host other than the tailnet name declared for this instance.
+	@wrong_host not host {$DSH_PUBLIC_HOST}
+	respond @wrong_host 421
+
+	basic_auth {
+		{$DSH_GATEWAY_USERNAME} {$DSH_GATEWAY_PASSWORD_HASH}
+	}
+
+	# DSH emits a host-only HttpOnly/SameSite=Strict cookie. Mark it Secure
+	# because the browser-facing origin is the Tailscale Serve HTTPS endpoint.
+	header >Set-Cookie (.*) "$1; Secure"
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
+	# Keep the versioned noVNC assets and WebSocket behind exactly the same
+	# authentication boundary as the DSH UI. Do not strip the path prefix.
+	@novnc path /novnc-*
+	handle @novnc {
+		reverse_proxy deepseek-harness:6080 {
+			header_up -Authorization
+			header_up X-Forwarded-Proto https
+		}
+	}
+
+	handle {
+		reverse_proxy deepseek-harness:3080 {
+			# Caddy preserves the browser Host for DSH trusted-host checks.
+			# Do not forward the gateway credential into Harness or its plugins.
+			header_up -Authorization
+			# Tailscale Serve terminated TLS; tell DSH the public scheme is https.
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host {$DSH_PUBLIC_HOST}
+			flush_interval -1
+		}
+	}
+}

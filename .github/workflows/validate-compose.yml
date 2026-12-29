@@ -1,0 +1,85 @@
+name: Validate Compose configuration
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render merged Compose config with test values
+        run: |
+          cat > "$RUNNER_TEMP/ci.env" <<'EOF'
+          DSH_PROJECT_NAME=dsh
+          DSH_VERSION=0.4.0-rc.1
+          DSH_IMAGE_VERSION=0.4.0-rc.1-r2
+          DSH_IMAGE_REPOSITORY=ghcr.io/runzhliu/deepseek-harness
+          DSH_CADDY_IMAGE=docker.io/library/caddy:2.11.4-alpine
+          DSH_WORKSPACE=dsh-workspace
+          DSH_PORT=3080
+          DSH_DESKTOP_PORT=6080
+          DSH_GATEWAY_PORT=8080
+          DSH_PUBLIC_HOST=dsh.example.ts.net
+          DSH_PUBLIC_HTTPS_PORT=443
+          DSH_GATEWAY_USERNAME=dsh
+          DSH_GATEWAY_PASSWORD_HASH='$2a$14$ciplaceholderplaceholderplaceholderplaceholder'
+          DSH_CADDYFILE=/opt/dsh-tailnet-deploy/config/Caddyfile
+          EOF
+          args=(--project-name dsh --env-file "$RUNNER_TEMP/ci.env"
+                -f templates/compose/compose.yaml
+                -f templates/compose/compose.vpn.yaml)
+          docker compose "${args[@]}" config -q
+          docker compose "${args[@]}" config > "$RUNNER_TEMP/rendered.yaml"
+
+      - name: Assert security invariants in rendered config
+        run: |
+          set -euo pipefail
+          rendered="$RUNNER_TEMP/rendered.yaml"
+          # Every published port must be bound to 127.0.0.1 only.
+          if grep -Eq 'host_ip: (0\.0\.0\.0|::|\*)' "$rendered"; then
+            echo "ERROR: a published port is bound beyond loopback" >&2
+            exit 1
+          fi
+          test "$(grep -c 'host_ip: 127.0.0.1' "$rendered")" -ge 3
+          # Hardening flags preserved from upstream.
+          grep -q 'read_only: true' "$rendered"
+          grep -q 'no-new-privileges:true' "$rendered"
+          grep -q 'cap_drop:' "$rendered"
+          test "$(grep -c 'cap_drop:' "$rendered")" -ge 2
+          # Expected mounts and labels.
+          grep -q '/home/node/.dsh' "$rendered"
+          grep -q '/workspace' "$rendered"
+          grep -q 'com.example.dsh.managed' "$rendered"
+          # Forbidden practices.
+          if grep -Eq 'privileged: true|/var/run/docker.sock|/docker.sock' "$rendered"; then
+            echo "ERROR: privileged mode or docker socket found" >&2
+            exit 1
+          fi
+          # Trusted host must be the declared public host.
+          grep -q -- '--trusted-host' "$rendered"
+          grep -q 'dsh.example.ts.net' "$rendered"
+          # noVNC gateway route present in Caddyfile.
+          grep -q 'novnc' config/Caddyfile
+          echo "Compose invariants OK"
+
+      - name: Assert Caddyfile blocks forbidden host and sets security headers
+        run: |
+          set -euo pipefail
+          grep -q 'not host' config/Caddyfile
+          grep -q 'basic_auth' config/Caddyfile
+          grep -q 'Strict-Transport-Security' config/Caddyfile
+          grep -q 'X-Forwarded-Proto https' config/Caddyfile
+          grep -q 'header_up -Authorization' config/Caddyfile
+          # Check directives, not comments: a comment mentioning the upstream
+          # `tls internal` approach must not trip this assertion.
+          if sed 's/#.*//' config/Caddyfile | grep -q 'tls internal'; then
+            echo "ERROR: Caddyfile unexpectedly enables internal TLS in the VPN profile" >&2
+            exit 1
+          fi
+          echo "Caddyfile invariants OK"

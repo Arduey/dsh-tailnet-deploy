@@ -1,0 +1,407 @@
+#!/usr/bin/env bash
+# dshctl — management CLI for a DSH Easy Deploy instance.
+#
+# Run without arguments for an interactive menu. Every command is scoped to
+# the Compose project recorded in install-manifest.json; nothing here touches
+# other Docker projects or runs a global prune.
+set -Eeuo pipefail
+
+# Resolve our own location through symlinks (installed as /usr/local/bin/dshctl).
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  _DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$_DIR/$SOURCE"
+done
+APP_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+
+# shellcheck source=scripts/common.sh
+source "$APP_DIR/scripts/common.sh"
+
+DSHCTL_VERSION="0.1.0"
+
+load_defaults
+init_paths
+
+require_installed() {
+  [[ -f "$DSH_COMPOSE_ENV" ]] || die "DSH Easy Deploy is not installed at $DSH_BASE_DIR (run install.sh first)"
+  load_deploy_env
+}
+
+print_banner() {
+  printf '%s\n' "DSH Easy Deploy — dshctl ${DSHCTL_VERSION}"
+  if [[ -f "$DSH_COMPOSE_ENV" ]]; then
+    load_deploy_env
+    printf '  URL: https://%s/  |  project: %s  |  state: %s\n' \
+      "${DSH_PUBLIC_HOST:-?}" "${DSH_PROJECT_NAME:-?}" "$(manifest_state 2>/dev/null || echo unknown)"
+  else
+    printf '  Not installed yet at %s\n' "$DSH_BASE_DIR"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Service lifecycle
+# ---------------------------------------------------------------------------
+cmd_start() {
+  require_installed
+  log "starting DSH stack"
+  dsh_compose up -d --no-build --remove-orphans
+  bash "$APP_DIR/scripts/healthcheck.sh" wait
+}
+
+cmd_stop() {
+  require_installed
+  log "stopping DSH stack (data volumes are kept)"
+  dsh_compose stop -t 30
+  ok "stopped"
+}
+
+cmd_restart() {
+  require_installed
+  log "restarting DSH stack"
+  dsh_compose restart -t 30
+  bash "$APP_DIR/scripts/healthcheck.sh" wait
+}
+
+cmd_status() {
+  require_installed
+  echo "Install base : $DSH_BASE_DIR"
+  echo "Compose state: $(manifest_state 2>/dev/null || echo unknown)"
+  echo "Source commit: $(cat "$DSH_CONFIG_DIR/source-commit.txt" 2>/dev/null || echo unknown)"
+  echo "Image        : ${DSH_IMAGE_REPOSITORY}:${DSH_IMAGE_VERSION} (DSH ${DSH_VERSION})"
+  echo "Data mode    : ${DSH_DATA_MODE:-volume}${DSH_DATA_DIR:+ ($DSH_DATA_DIR)}"
+  echo
+  dsh_compose ps || true
+  echo
+  echo "Public URL   : https://${DSH_PUBLIC_HOST}/"
+  if have_cmd tailscale; then
+    tailscale serve status 2>/dev/null | sed 's/^/  /' || true
+  fi
+}
+
+cmd_logs() {
+  local follow=0 tail="200"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|--follow) follow=1; shift ;;
+      --tail) tail="${2:?missing value}"; shift 2 ;;
+      --tail=*) tail="${1#*=}"; shift ;;
+      *) die "unknown argument for logs: $1" ;;
+    esac
+  done
+  require_installed
+  if [[ "$follow" == "1" ]]; then
+    dsh_compose logs -f --tail="$tail"
+  else
+    dsh_compose logs --tail="$tail"
+  fi
+}
+
+extract_dsh_token() {
+  require_installed
+  dsh_compose logs --no-color deepseek-harness 2>/dev/null \
+    | grep -oE '(token=|token%3D)[A-Za-z0-9._~%-]{8,}|\?token=[A-Za-z0-9._~%-]{8,}' \
+    | tail -n1 \
+    | sed -E 's/^(token=|token%3D|\?token=)//' || true
+}
+
+cmd_url() {
+  local show_token=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --token) show_token=1; shift ;;
+      *) die "unknown argument for url: $1" ;;
+    esac
+  done
+  require_installed
+  if [[ "$show_token" == "1" ]]; then
+    local token
+    token="$(extract_dsh_token)"
+    if [[ -n "$token" ]]; then
+      printf 'https://%s/?token=%s\n' "$DSH_PUBLIC_HOST" "$token"
+    else
+      warn "could not find a DSH launch token in the container logs"
+      printf 'https://%s/\n' "$DSH_PUBLIC_HOST"
+      printf 'Find it manually with: dshctl logs | grep -i token\n' >&2
+      return 1
+    fi
+  else
+    printf 'https://%s/\n' "$DSH_PUBLIC_HOST"
+    printf 'Gateway user: %s (password was set at install time)\n' "${DSH_GATEWAY_USERNAME:-}"
+    printf 'DSH launch token: dshctl url --token\n'
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Backup / migrate / restore / verify
+# ---------------------------------------------------------------------------
+cmd_backup() {
+  require_installed
+  bash "$APP_DIR/scripts/backup.sh" create-backup "$@"
+}
+
+cmd_migrate() {
+  require_installed
+  bash "$APP_DIR/scripts/migrate.sh" create-migration "$@"
+}
+
+cmd_restore() {
+  if [[ $# -lt 1 ]]; then
+    die "usage: dshctl restore <package>"
+  fi
+  bash "$APP_DIR/scripts/restore.sh" restore --package "$1"
+}
+
+cmd_verify() {
+  if [[ "${1:-}" == "package" ]]; then
+    shift
+    [[ -n "${1:-}" ]] || die "usage: dshctl verify package <package>"
+    bash "$APP_DIR/scripts/verify-migration.sh" verify-package "$1"
+  else
+    require_installed
+    bash "$APP_DIR/scripts/verify-migration.sh" verify-current
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Upgrade / rollback (pinned-image switch with automatic restore on failure)
+# ---------------------------------------------------------------------------
+cmd_update() {
+  local new_image_version="" new_dsh_version="" repo="" ref arch label npm_label
+  require_installed
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --image-version) new_image_version="${2:?missing value}"; shift 2 ;;
+      --image-version=*) new_image_version="${1#*=}"; shift ;;
+      --dsh-version) new_dsh_version="${2:?missing value}"; shift 2 ;;
+      --dsh-version=*) new_dsh_version="${1#*=}"; shift ;;
+      --repository) repo="${2:?missing value}"; shift 2 ;;
+      --repository=*) repo="${1#*=}"; shift ;;
+      *) die "unknown argument for update: $1" ;;
+    esac
+  done
+  [[ -n "$new_image_version" && -n "$new_dsh_version" ]] || \
+    die "usage: dshctl update --dsh-version <ver> --image-version <rev> [--repository <repo>]"
+  repo="${repo:-$DSH_IMAGE_REPOSITORY}"
+  ref="${repo}:${new_image_version}"
+
+  step "Pulling and verifying $ref"
+  docker pull "$ref" || die "pull failed: $ref"
+  arch="$(docker image inspect --format '{{.Architecture}}' "$ref" 2>/dev/null || true)"
+  [[ "$arch" == "amd64" ]] || die "image $ref architecture is '${arch:-missing}', expected amd64"
+  label="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$ref" 2>/dev/null || true)"
+  [[ "$label" == "$new_image_version" ]] || die "image label mismatch: label='${label}', expected '${new_image_version}'"
+  npm_label="$(docker image inspect --format '{{index .Config.Labels "io.github.runzhliu.deepseek-harness.upstream.npm"}}' "$ref" 2>/dev/null || true)"
+  if [[ -n "$npm_label" && "$npm_label" != *"@deepseek-ai/dsh@${new_dsh_version}"* ]]; then
+    die "image DSH version label mismatch: ${npm_label} does not contain @deepseek-ai/dsh@${new_dsh_version}"
+  fi
+  ok "image verified: $ref"
+
+  step "Creating a safety backup before upgrade"
+  DSH_ASSUME_YES=1 bash "$APP_DIR/scripts/backup.sh" create-backup || die "pre-upgrade backup failed; aborting upgrade"
+
+  local old_repo="$DSH_IMAGE_REPOSITORY" old_image_version="$DSH_IMAGE_VERSION" old_dsh_version="$DSH_VERSION"
+  local old_digest
+  old_digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${old_repo}:${old_image_version}" 2>/dev/null | awk -F@ 'NF==2 {print $2; exit}' || true)"
+
+  file_env_set "$DSH_STATE_ENV" DSH_PREV_IMAGE_REPOSITORY "$old_repo"
+  file_env_set "$DSH_STATE_ENV" DSH_PREV_IMAGE_VERSION "$old_image_version"
+  file_env_set "$DSH_STATE_ENV" DSH_PREV_DSH_VERSION "$old_dsh_version"
+  file_env_set "$DSH_STATE_ENV" DSH_PREV_IMAGE_DIGEST "$old_digest"
+
+  file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_REPOSITORY "$repo"
+  file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_VERSION "$new_image_version"
+  file_env_set "$DSH_COMPOSE_ENV" DSH_VERSION "$new_dsh_version"
+  local new_digest
+  new_digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null | awk -F@ 'NF==2 {print $2; exit}' || true)"
+  file_env_set "$DSH_STATE_ENV" DSH_IMAGE_DIGEST_RESOLVED "$new_digest"
+  file_env_set "$DSH_STATE_ENV" DSH_STATE "upgrading"
+
+  load_deploy_env
+  if bash "$APP_DIR/scripts/deploy.sh" up && bash "$APP_DIR/scripts/healthcheck.sh" all; then
+    file_env_set "$DSH_STATE_ENV" DSH_STATE "installed"
+    ok "upgraded to image ${new_image_version} (DSH ${new_dsh_version}). Roll back with: dshctl rollback"
+    return 0
+  fi
+  warn "upgrade health check failed; rolling back to ${old_repo}:${old_image_version}"
+  file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_REPOSITORY "$old_repo"
+  file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_VERSION "$old_image_version"
+  file_env_set "$DSH_COMPOSE_ENV" DSH_VERSION "$old_dsh_version"
+  file_env_set "$DSH_STATE_ENV" DSH_IMAGE_DIGEST_RESOLVED "$old_digest"
+  load_deploy_env
+  bash "$APP_DIR/scripts/deploy.sh" up || warn "rollback deploy failed; run 'dshctl doctor'"
+  file_env_set "$DSH_STATE_ENV" DSH_STATE "installed"
+  die "upgrade failed and was rolled back to ${old_image_version}"
+}
+
+cmd_rollback() {
+  require_installed
+  local prev_repo prev_image prev_dsh cur_repo="$DSH_IMAGE_REPOSITORY" cur_image="$DSH_IMAGE_VERSION" cur_dsh="$DSH_VERSION"
+  prev_repo="$(file_env_get "$DSH_STATE_ENV" DSH_PREV_IMAGE_REPOSITORY)"
+  prev_image="$(file_env_get "$DSH_STATE_ENV" DSH_PREV_IMAGE_VERSION)"
+  prev_dsh="$(file_env_get "$DSH_STATE_ENV" DSH_PREV_DSH_VERSION)"
+  if [[ -z "$prev_image" || -z "$prev_dsh" ]]; then
+    die "no previous version recorded in $DSH_STATE_ENV; nothing to roll back to"
+  fi
+  [[ -n "$prev_repo" ]] || prev_repo="$cur_repo"
+  if ! docker image inspect "${prev_repo}:${prev_image}" >/dev/null 2>&1; then
+    warn "previous image not present locally; pulling ${prev_repo}:${prev_image}"
+    docker pull "${prev_repo}:${prev_image}" || die "previous image unavailable: ${prev_repo}:${prev_image}"
+  fi
+
+  file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_REPOSITORY "$prev_repo"
+  file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_VERSION "$prev_image"
+  file_env_set "$DSH_COMPOSE_ENV" DSH_VERSION "$prev_dsh"
+  load_deploy_env
+  bash "$APP_DIR/scripts/deploy.sh" up || die "rollback deploy failed"
+  bash "$APP_DIR/scripts/healthcheck.sh" all || die "rollback health check failed"
+
+  # Keep the version we just left as the new rollback target.
+  file_env_set "$DSH_STATE_ENV" DSH_PREV_IMAGE_REPOSITORY "$cur_repo"
+  file_env_set "$DSH_STATE_ENV" DSH_PREV_IMAGE_VERSION "$cur_image"
+  file_env_set "$DSH_STATE_ENV" DSH_PREV_DSH_VERSION "$cur_dsh"
+  file_env_set "$DSH_STATE_ENV" DSH_STATE "installed"
+  ok "rolled back to ${prev_repo}:${prev_image} (DSH ${prev_dsh})"
+}
+
+# ---------------------------------------------------------------------------
+# Diagnostics
+# ---------------------------------------------------------------------------
+cmd_doctor() {
+  local rc=0
+  step "Preflight"
+  bash "$APP_DIR/scripts/preflight.sh" tools || rc=1
+  bash "$APP_DIR/scripts/preflight.sh" os || rc=1
+  bash "$APP_DIR/scripts/preflight.sh" arch || rc=1
+  bash "$APP_DIR/scripts/preflight.sh" docker || rc=1
+  bash "$APP_DIR/scripts/preflight.sh" compose || rc=1
+  bash "$APP_DIR/scripts/preflight.sh" disk || rc=1
+  bash "$APP_DIR/scripts/preflight.sh" tailscale || rc=1
+
+  if [[ -f "$DSH_COMPOSE_ENV" ]]; then
+    step "Instance"
+    load_deploy_env
+    echo "manifest state: $(manifest_state 2>/dev/null || echo unknown)"
+    dsh_compose config -q && ok "compose config valid" || { err "compose config invalid"; rc=1; }
+    dsh_compose ps || true
+    bash "$APP_DIR/scripts/healthcheck.sh" verify || rc=1
+  else
+    warn "not installed at $DSH_BASE_DIR"
+  fi
+  step "Tailscale Serve"
+  if have_cmd tailscale; then
+    tailscale serve status || rc=1
+  fi
+  return "$rc"
+}
+
+cmd_uninstall() {
+  bash "$APP_DIR/uninstall.sh" "$@"
+}
+
+# ---------------------------------------------------------------------------
+# Interactive menu
+# ---------------------------------------------------------------------------
+cmd_menu() {
+  local choice
+  while true; do
+    printf '\n'
+    print_banner
+    printf '\n'
+    cat <<'EOF'
+  1) status     2) start      3) stop       4) restart
+  5) logs       6) url        7) backup     8) migrate
+  9) restore   10) verify    11) update    12) rollback
+ 13) doctor    14) uninstall 15) url --token
+  0) quit
+EOF
+    read -r -p "Select> " choice || break
+    case "$choice" in
+      1) cmd_status ;;
+      2) cmd_start ;;
+      3) cmd_stop ;;
+      4) cmd_restart ;;
+      5) cmd_logs ;;
+      6) cmd_url ;;
+      7) cmd_backup ;;
+      8) cmd_migrate ;;
+      9)
+        local pkg
+        read -r -p "Migration package path: " pkg || true
+        [[ -n "$pkg" ]] && cmd_restore "$pkg" || true
+        ;;
+      10) cmd_verify ;;
+      11)
+        local dv iv
+        read -r -p "New DSH version (e.g. 0.4.0-rc.1): " dv || true
+        read -r -p "New image version (e.g. 0.4.0-rc.1-r2): " iv || true
+        if [[ -n "$dv" && -n "$iv" ]]; then
+          cmd_update --dsh-version "$dv" --image-version "$iv" || true
+        fi
+        ;;
+      12) cmd_rollback || true ;;
+      13) cmd_doctor || true ;;
+      14) cmd_uninstall || true ;;
+      15) cmd_url --token || true ;;
+      0|q|quit) break ;;
+      *) warn "invalid choice" ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Dispatch
+# ---------------------------------------------------------------------------
+usage() {
+  cat <<EOF
+dshctl ${DSHCTL_VERSION} — manage a DSH Easy Deploy instance
+
+Usage: dshctl [command] [options]
+
+Commands:
+  (no args)             Interactive menu
+  start                 Start the stack
+  stop                  Stop the stack (keeps data)
+  restart               Restart the stack
+  status                Show containers, config and public URL
+  logs [--follow]       Show container logs
+  url [--token]         Print the public URL (optionally with the DSH launch token)
+  backup [options]      Create a local backup (stop -> archive -> restart)
+  migrate [options]     Create a full migration package (--encrypt, --no-images)
+  restore <package>     Restore a backup or migration package
+  verify [package <p>]  Verify the live instance or a package
+  update --dsh-version V --image-version I [--repository R]
+                        Pull, verify and switch to another pinned image
+  rollback              Switch back to the previously installed image
+  doctor                Run preflight + instance + Serve diagnostics
+  uninstall [--purge]   Remove the service (default keeps data; --purge deletes data)
+  help                  Show this help
+EOF
+}
+
+main() {
+  local cmd="${1:-menu}"
+  [[ $# -gt 0 ]] && shift || true
+  case "$cmd" in
+    menu|"") cmd_menu ;;
+    start) cmd_start ;;
+    stop) cmd_stop ;;
+    restart) cmd_restart ;;
+    status) cmd_status ;;
+    logs) cmd_logs "$@" ;;
+    url) cmd_url "$@" ;;
+    backup) cmd_backup "$@" ;;
+    migrate) cmd_migrate "$@" ;;
+    restore) cmd_restore "$@" ;;
+    verify) cmd_verify "$@" ;;
+    update) cmd_update "$@" ;;
+    rollback) cmd_rollback ;;
+    doctor) cmd_doctor ;;
+    uninstall) cmd_uninstall "$@" ;;
+    version|--version) echo "dshctl $DSHCTL_VERSION" ;;
+    -h|--help|help) usage ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+main "$@"

@@ -1,0 +1,100 @@
+# DSH Easy Deploy — Tailscale VPN overlay.
+#
+# Merged on top of the pinned upstream compose.yaml:
+#   docker compose --project-name dsh \
+#     --env-file /opt/dsh-tailnet-deploy/config/compose.env \
+#     -f <upstream>/compose.yaml \
+#     -f templates/compose/compose.vpn.yaml up -d --no-build
+#
+# Design (see README section "Architecture"):
+#   Tailscale Serve (TLS on the tailnet, port 443)
+#     -> Caddy gateway bound to 127.0.0.1 only (HTTP, Basic Auth, Host guard,
+#        same-origin noVNC proxy, Secure/Strict-Transport-Security headers)
+#        -> deepseek-harness 3080/6080 on the internal Compose network.
+#
+# Why Caddy speaks plain HTTP on loopback here instead of upstream's
+# `tls internal` on a LAN IP: Tailscale Serve terminates TLS with a publicly
+# trusted tailnet certificate and then proxies to a loopback upstream. Keeping
+# the loopback hop plain HTTP removes the self-signed-CA / SNI-mismatch risk
+# and never exposes an unauthenticated listener beyond 127.0.0.1. This choice
+# MUST be re-verified on a real host (HTTPS, WebSocket, Cookie, Origin, Host).
+#
+# PENDING REAL-SERVER VERIFICATION:
+#   - Tailscale Serve preserves the browser Host header for Caddy's guard.
+#   - noVNC `/novnc-*` WebSocket upgrade through Serve -> Caddy -> 6080.
+#   - Caddy sets X-Forwarded-Proto: https so DSH emits/https cookies cleanly.
+
+services:
+  deepseek-harness:
+    labels:
+      com.example.dsh.managed: "true"
+      com.example.dsh.component: harness
+    command:
+      - web
+      - --patch
+      - /opt/deepseek-harness/plugins/dsh-always-on/cordis.patch.yml
+      - --patch
+      - /opt/deepseek-harness/web.cordis.patch.yml
+      - --no-open
+      - --trusted-host
+      - ${DSH_PUBLIC_HOST:?set DSH_PUBLIC_HOST to the Tailscale MagicDNS name}
+    environment:
+      # The browser plugin keeps the current scheme and host, then replaces
+      # only the port. Point it at the Tailscale Serve HTTPS port so noVNC
+      # stays on the authenticated, encrypted origin instead of exposing 6080.
+      DSH_DESKTOP_PUBLIC_PORT: ${DSH_PUBLIC_HTTPS_PORT:-443}
+
+  vpn-gateway:
+    image: ${DSH_CADDY_IMAGE:?set DSH_CADDY_IMAGE (pinned caddy image)}
+    labels:
+      com.example.dsh.managed: "true"
+      com.example.dsh.component: gateway
+    depends_on:
+      deepseek-harness:
+        condition: service_healthy
+    environment:
+      DSH_PUBLIC_HOST: ${DSH_PUBLIC_HOST:?set DSH_PUBLIC_HOST}
+      DSH_GATEWAY_USERNAME: ${DSH_GATEWAY_USERNAME:?set DSH_GATEWAY_USERNAME}
+      DSH_GATEWAY_PASSWORD_HASH: ${DSH_GATEWAY_PASSWORD_HASH:?set a Caddy bcrypt password hash}
+    ports:
+      # Loopback only. Tailscale Serve is the only external entry point.
+      - "127.0.0.1:${DSH_GATEWAY_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ${DSH_CADDYFILE:?set DSH_CADDYFILE to the generated Caddyfile}
+        target: /etc/caddy/Caddyfile
+        read_only: true
+      - type: volume
+        source: dsh-vpn-caddy-data
+        target: /data
+      - type: volume
+        source: dsh-vpn-caddy-config
+        target: /config
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    restart: unless-stopped
+    # No in-container healthcheck here: the gateway may come from the official
+    # image (has wget) or a local FROM-scratch build (only the caddy binary).
+    # Readiness is verified externally by scripts/healthcheck.sh (HTTP 401/421).
+
+volumes:
+  dsh-home:
+    labels:
+      com.example.dsh.managed: "true"
+  dsh-workspace:
+    labels:
+      com.example.dsh.managed: "true"
+  dsh-vpn-caddy-data:
+    labels:
+      com.example.dsh.managed: "true"
+  dsh-vpn-caddy-config:
+    labels:
+      com.example.dsh.managed: "true"

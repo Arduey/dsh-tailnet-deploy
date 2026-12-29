@@ -1,0 +1,18 @@
+# scratch / local
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# runtime state that must never be committed
+.env
+.env.*
+!.env.example
+install-manifest.json
+state.env
+compose.env
+backups/
+logs/
+migration/
+*.tar.gz
+*.sha256

@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck jq
+
+      - name: Lint and test
+        run: |
+          set -euo pipefail
+          for f in install.sh uninstall.sh dshctl scripts/*.sh tests/*.sh; do
+            bash -n "$f"
+          done
+          shellcheck -x --severity=warning --exclude=SC1091,SC2155 \
+            install.sh uninstall.sh dshctl scripts/*.sh tests/*.sh
+          for t in tests/test-download.sh tests/test-bootstrap.sh tests/test-cleanup.sh \
+                   tests/test-backup.sh tests/test-restore.sh tests/test-installer.sh; do
+            bash "$t"
+          done
+
+      - name: Build release assets
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          name="dsh-tailnet-deploy-${ver}"
+          staging="$(mktemp -d)"
+          mkdir -p "$staging/$name"
+          cp -a install.sh uninstall.sh dshctl scripts templates config \
+            README.md README.zh-CN.md LICENSE SECURITY.md CONTRIBUTING.md CHANGELOG.md \
+            "$staging/$name/"
+          # Bake the real repository into the packaged defaults.
+          sed -i "s|OWNER/dsh-tailnet-deploy|${GITHUB_REPOSITORY}|g; s|Arduey/dsh-tailnet-deploy|${GITHUB_REPOSITORY}|g" \
+            "$staging/$name/config/defaults.env"
+          tar -C "$staging" -czf "${name}.tar.gz" "$name"
+          sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256"
+
+          # Single-file self-extracting installer (one-line deployment).
+          bash scripts/build-installer.sh --version "$ver" --repo "$GITHUB_REPOSITORY" \
+            --out "dsh-tailnet-deploy-installer.sh"
+          cp "dsh-tailnet-deploy-installer.sh.sha256" "$RUNNER_TEMP/"
+
+          # Pre-saved Caddy image so hosts that cannot reach Docker Hub still
+          # have a verified fallback (consumed by scripts/image-pull.sh).
+          docker pull docker.io/library/caddy:2.11.4-alpine
+          docker save docker.io/library/caddy:2.11.4-alpine | gzip -9 > caddy-2.11.4-alpine-amd64.tar.gz
+          sha256sum caddy-2.11.4-alpine-amd64.tar.gz > caddy-2.11.4-alpine-amd64.tar.gz.sha256
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            dsh-tailnet-deploy-*.tar.gz dsh-tailnet-deploy-*.tar.gz.sha256 \
+            dsh-tailnet-deploy-installer.sh dsh-tailnet-deploy-installer.sh.sha256 \
+            caddy-2.11.4-alpine-amd64.tar.gz caddy-2.11.4-alpine-amd64.tar.gz.sha256 \
+            --generate-notes \
+            --title "dsh-tailnet-deploy ${GITHUB_REF_NAME}"

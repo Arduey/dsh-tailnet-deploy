@@ -335,6 +335,7 @@ restore_package() {
   printf '  %-16s %s\n' "Gateway user:" "${DSH_GATEWAY_USERNAME}"
   printf '  %-16s %s\n' "Gateway pass:" "$([[ -n "${DSH_RESTORE_GATEWAY_PASSWORD:-}" ]] && printf 'reset to the password you supplied' || printf '(unchanged from the source server)')"
   printf '  %-16s %s\n' "Restored from:" "$(basename "$pkg")"
+  # shellcheck disable=SC2016 # backticks are literal text in this hint
   printf '\n  Next: open the URL, sign in, then get the DSH token with `dshctl url --token`.\n\n'
 }
 

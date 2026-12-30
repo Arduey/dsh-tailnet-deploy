@@ -282,7 +282,12 @@ cmd_doctor() {
     step "Instance"
     load_deploy_env
     echo "manifest state: $(manifest_state 2>/dev/null || echo unknown)"
-    dsh_compose config -q && ok "compose config valid" || { err "compose config invalid"; rc=1; }
+    if dsh_compose config -q; then
+      ok "compose config valid"
+    else
+      err "compose config invalid"
+      rc=1
+    fi
     dsh_compose ps || true
     bash "$APP_DIR/scripts/healthcheck.sh" verify || rc=1
   else

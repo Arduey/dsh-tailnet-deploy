@@ -28,7 +28,9 @@ validate_upstream_source() {
     return 1
   fi
   grep -q 'dsh-home:/home/node/.dsh' "$dir/compose.yaml" || { err "compose.yaml: missing dsh-home mount"; drift=1; }
+  # shellcheck disable=SC2016 # literal compose template text
   grep -q '127.0.0.1:${DSH_PORT:-3080}:3080' "$dir/compose.yaml" || { err "compose.yaml: web port is not loopback-bound"; drift=1; }
+  # shellcheck disable=SC2016
   grep -q '127.0.0.1:${DSH_DESKTOP_PORT:-6080}:6080' "$dir/compose.yaml" || { err "compose.yaml: noVNC port is not loopback-bound"; drift=1; }
   grep -q 'read_only: true' "$dir/compose.yaml" || { err "compose.yaml: missing read_only rootfs hardening"; drift=1; }
   if [[ "$drift" -eq 0 ]]; then

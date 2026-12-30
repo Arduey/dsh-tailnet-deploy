@@ -326,9 +326,13 @@ print_summary() {
   printf '\n'
   printf '  Next steps:\n'
   printf '    1. Open the Login URL above (browser asks for the gateway credentials first).\n'
+  # shellcheck disable=SC2016 # backticks are literal text in this hint
   printf '    2. If no token link was shown, run `dshctl url --token` for the DSH launch token.\n'
+  # shellcheck disable=SC2016
   printf '    3. Manage everything with `dshctl` (menu) or `dshctl status`.\n'
+  # shellcheck disable=SC2016
   printf '    4. Create a local backup with `dshctl backup`, a migration package\n'
+  # shellcheck disable=SC2016
   printf '       with `dshctl migrate`.\n\n'
 }
 

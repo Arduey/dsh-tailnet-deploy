@@ -321,10 +321,12 @@ manifest_init() {
 }
 
 manifest_state() { jq -r '.state // empty' "$DSH_MANIFEST" 2>/dev/null; }
+# shellcheck disable=SC2016 # jq expressions use $vars intentionally
 manifest_set_state() { manifest_update '.state = $v' --arg v "$1"; }
 
 manifest_add_resource() { # kind name [id]
   local kind="$1" name="$2" id="${3:-}"
+  # shellcheck disable=SC2016 # jq filter, not shell expansion
   manifest_update '
     .created[$k] = ((.created[$k] // []) | map(select(.name != $n)) + [{"name": $n, "id": $i}])
   ' --arg k "$kind" --arg n "$name" --arg i "$id"
@@ -342,6 +344,7 @@ manifest_list_resources() { # kind
 }
 
 manifest_add_path() { # path
+  # shellcheck disable=SC2016 # jq filter, not shell expansion
   manifest_update '.created.paths = (((.created.paths // []) + [$p]) | unique)' --arg p "$1"
 }
 
@@ -382,6 +385,7 @@ manifest_snapshot_pre_existing() {
   if docker ps -aq --filter "label=com.docker.compose.project=${project}" 2>/dev/null | grep -q .; then
     project_res=true
   fi
+  # shellcheck disable=SC2016 # jq filter, not shell expansion
   manifest_update '.pre_existing = {containers: $c, networks: $n, volumes: $v, project_resources: $pr}' \
     --argjson c "$containers" --argjson n "$networks" --argjson v "$volumes" --argjson pr "$project_res"
   jq -n --argjson c "$containers" --argjson n "$networks" --argjson v "$volumes" \

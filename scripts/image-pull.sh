@@ -366,6 +366,7 @@ caddy_hash_password() {
     err "failed to generate bcrypt hash with $img"
     return 1
   }
+  # shellcheck disable=SC2016 # regex literal, not shell expansion
   hash="$(printf '%s\n' "$out" | grep -E '^\$2[aby]\$' | tail -n1)"
   [[ -n "$hash" ]] || hash="$(printf '%s\n' "$out" | tail -n1)"
   [[ "$hash" == \$2* ]] || { err "unexpected hash-password output"; return 1; }

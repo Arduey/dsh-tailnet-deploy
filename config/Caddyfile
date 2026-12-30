@@ -8,6 +8,10 @@
 #   2. The site address is :8080 with an explicit Host guard against
 #      DSH_PUBLIC_HOST instead of a LAN IP + `tls internal`.
 #
+# Ordering: wrapped in `route` so the Host guard runs BEFORE basic_auth.
+# Caddy's default directive order puts basic_auth before respond, which would
+# make an unauthenticated request with a wrong Host return 401 instead of 421.
+#
 # Environment variables are provided by the vpn-gateway service:
 #   DSH_PUBLIC_HOST            Tailscale MagicDNS name (no scheme/port)
 #   DSH_GATEWAY_USERNAME       Basic Auth username
@@ -23,42 +27,48 @@
 }
 
 :8080 {
-	# Reject any Host other than the tailnet name declared for this instance.
-	@wrong_host not host {$DSH_PUBLIC_HOST}
-	respond @wrong_host 421
+	route {
+		# 1. Reject any Host other than the tailnet name declared for this
+		#    instance before any authentication work is done.
+		@wrong_host not host {$DSH_PUBLIC_HOST}
+		respond @wrong_host 421
 
-	basic_auth {
-		{$DSH_GATEWAY_USERNAME} {$DSH_GATEWAY_PASSWORD_HASH}
-	}
-
-	# DSH emits a host-only HttpOnly/SameSite=Strict cookie. Mark it Secure
-	# because the browser-facing origin is the Tailscale Serve HTTPS endpoint.
-	header >Set-Cookie (.*) "$1; Secure"
-	header {
-		Strict-Transport-Security "max-age=31536000"
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "no-referrer"
-	}
-
-	# Keep the versioned noVNC assets and WebSocket behind exactly the same
-	# authentication boundary as the DSH UI. Do not strip the path prefix.
-	@novnc path /novnc-*
-	handle @novnc {
-		reverse_proxy deepseek-harness:6080 {
-			header_up -Authorization
-			header_up X-Forwarded-Proto https
+		# 2. Basic Auth for every request (including noVNC).
+		basic_auth {
+			{$DSH_GATEWAY_USERNAME} {$DSH_GATEWAY_PASSWORD_HASH}
 		}
-	}
 
-	handle {
-		reverse_proxy deepseek-harness:3080 {
-			# Caddy preserves the browser Host for DSH trusted-host checks.
-			# Do not forward the gateway credential into Harness or its plugins.
-			header_up -Authorization
-			# Tailscale Serve terminated TLS; tell DSH the public scheme is https.
-			header_up X-Forwarded-Proto https
-			header_up X-Forwarded-Host {$DSH_PUBLIC_HOST}
-			flush_interval -1
+		# 3. Response headers. DSH emits a host-only HttpOnly/SameSite=Strict
+		#    cookie; mark it Secure because the browser-facing origin is the
+		#    Tailscale Serve HTTPS endpoint.
+		header >Set-Cookie (.*) "$1; Secure"
+		header {
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options "nosniff"
+			Referrer-Policy "no-referrer"
+		}
+
+		# 4. Keep the versioned noVNC assets and WebSocket behind exactly the
+		#    same authentication boundary as the DSH UI. Do not strip the path
+		#    prefix.
+		@novnc path /novnc-*
+		handle @novnc {
+			reverse_proxy deepseek-harness:6080 {
+				header_up -Authorization
+				header_up X-Forwarded-Proto https
+			}
+		}
+
+		handle {
+			reverse_proxy deepseek-harness:3080 {
+				# Caddy preserves the browser Host for DSH trusted-host checks.
+				# Do not forward the gateway credential into Harness or its plugins.
+				header_up -Authorization
+				# Tailscale Serve terminated TLS; tell DSH the public scheme is https.
+				header_up X-Forwarded-Proto https
+				header_up X-Forwarded-Host {$DSH_PUBLIC_HOST}
+				flush_interval -1
+			}
 		}
 	}
 }

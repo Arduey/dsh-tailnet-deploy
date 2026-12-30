@@ -161,12 +161,21 @@ verify_runtime() {
     rc=1
   fi
 
-  # 6. Wrong Host must be rejected by the gateway before reaching DSH.
+  # 6. Wrong Host must be rejected by the gateway BEFORE Basic Auth.
+  # Caddyfile wraps everything in `route` so the guard runs first: a wrong
+  # Host must yield 421 even without credentials.
   code="$(http_code "http://127.0.0.1:${DSH_GATEWAY_PORT:-8080}/" -H "Host: wrong.invalid")"
   if [[ "$code" == "421" ]]; then
     ok "gateway rejects unexpected Host header (HTTP 421)"
   else
     err "gateway returned HTTP ${code} for an unexpected Host header, expected 421"
+    rc=1
+  fi
+  code="$(http_code "http://127.0.0.1:${DSH_GATEWAY_PORT:-8080}/" -H "Host: ${DSH_PUBLIC_HOST}")"
+  if [[ "$code" == "401" ]]; then
+    ok "gateway accepts the declared Host and enforces Basic Auth (HTTP 401)"
+  else
+    err "gateway returned HTTP ${code} for the declared Host without credentials, expected 401"
     rc=1
   fi
 

@@ -63,4 +63,22 @@ t_begin "tailscale/deb bootstrap config is referenced in installer payload"
 assert_contains "$list" "dsh-tailnet-deploy/config/tailscale-serve.conf" "payload contains tailscale-serve.conf"
 assert_contains "$list" "dsh-tailnet-deploy/config/Caddyfile" "payload contains Caddyfile"
 
+t_begin "Caddyfile orders the Host guard before basic_auth inside route"
+caddy="$(cat "$PROJECT_DIR/config/Caddyfile")"
+assert_contains "$caddy" "route {" "Caddyfile uses a route block to fix directive order"
+guard_line="$(grep -n 'not host' "$PROJECT_DIR/config/Caddyfile" | head -n1 | cut -d: -f1)"
+auth_line="$(grep -n 'basic_auth' "$PROJECT_DIR/config/Caddyfile" | grep -v '^[0-9]*:[[:space:]]*#' | head -n1 | cut -d: -f1)"
+if [[ -n "$guard_line" && -n "$auth_line" && "$guard_line" -lt "$auth_line" ]]; then
+  t_ok "Host guard appears before basic_auth (guard line $guard_line < auth line $auth_line)"
+else
+  t_fail "Host guard must appear before basic_auth (guard=${guard_line:-missing} auth=${auth_line:-missing})"
+fi
+assert_contains "$caddy" "respond @wrong_host 421" "wrong Host responds 421"
+
+t_begin "healthcheck asserts 421 for wrong Host without credentials"
+hc="$(cat "$PROJECT_DIR/scripts/healthcheck.sh")"
+assert_contains "$hc" 'Host: wrong.invalid' "healthcheck sends a wrong Host"
+assert_contains "$hc" 'gateway rejects unexpected Host header (HTTP 421)' "healthcheck expects 421 for wrong Host"
+assert_not_contains "$hc" '-u "probe:wrong"' "healthcheck no longer relies on throwaway credentials"
+
 t_end

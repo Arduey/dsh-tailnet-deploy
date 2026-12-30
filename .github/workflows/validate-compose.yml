@@ -76,6 +76,14 @@ jobs:
           grep -q 'Strict-Transport-Security' config/Caddyfile
           grep -q 'X-Forwarded-Proto https' config/Caddyfile
           grep -q 'header_up -Authorization' config/Caddyfile
+          # Host guard must be inside a `route` block and appear BEFORE basic_auth.
+          grep -q 'route {' config/Caddyfile
+          guard_line=$(grep -n 'not host' config/Caddyfile | head -n1 | cut -d: -f1)
+          auth_line=$(grep -n 'basic_auth' config/Caddyfile | grep -v '^[0-9]*:[[:space:]]*#' | head -n1 | cut -d: -f1)
+          if [ -z "$guard_line" ] || [ -z "$auth_line" ] || [ "$guard_line" -ge "$auth_line" ]; then
+            echo "ERROR: Host guard must appear before basic_auth inside route" >&2
+            exit 1
+          fi
           # Check directives, not comments: a comment mentioning the upstream
           # `tls internal` approach must not trip this assertion.
           if sed 's/#.*//' config/Caddyfile | grep -q 'tls internal'; then

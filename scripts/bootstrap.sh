@@ -51,7 +51,7 @@ NEED_TAILSCALE_CONNECT=0
 detect_os() {
   local ID="" VERSION_ID="" VERSION_CODENAME=""
   if [[ ! -r "$OS_RELEASE_FILE" ]]; then
-    err "cannot read $OS_RELEASE_FILE; this installer supports Debian 13 (trixie) only"
+    err "无法读取 $OS_RELEASE_FILE；本安装器仅支持 Debian 13（trixie）"
     return 1
   fi
   # shellcheck disable=SC1090
@@ -64,13 +64,13 @@ detect_os() {
   fi
   if [[ "$OS_ID" != "debian" || "$OS_VERSION_ID" != "13" ]]; then
     if [[ "${DSH_ALLOW_UNSUPPORTED_OS:-0}" == "1" ]]; then
-      warn "unsupported OS (${OS_ID:-unknown} ${OS_VERSION_ID:-unknown}); continuing because DSH_ALLOW_UNSUPPORTED_OS=1"
+      warn "不支持的操作系统（${OS_ID:-unknown} ${OS_VERSION_ID:-unknown}），因 DSH_ALLOW_UNSUPPORTED_OS=1 继续"
     else
-      err "unsupported OS: ${OS_ID:-unknown} ${OS_VERSION_ID:-unknown}; target is Debian 13 (trixie). Set DSH_ALLOW_UNSUPPORTED_OS=1 to override for testing."
+      err "不支持的操作系统：${OS_ID:-unknown} ${OS_VERSION_ID:-unknown}；目标为 Debian 13（trixie）。测试时可设 DSH_ALLOW_UNSUPPORTED_OS=1 覆盖。"
       return 1
     fi
   fi
-  ok "OS: ${OS_ID} ${OS_VERSION_ID} (${OS_CODENAME:-unknown})"
+  ok "操作系统：${OS_ID} ${OS_VERSION_ID}（${OS_CODENAME:-unknown}）"
 }
 
 add_package_if_missing() {
@@ -97,34 +97,34 @@ build_plan() {
   have_cmd git || add_package_if_missing git
   [[ -f /etc/ssl/certs/ca-certificates.crt ]] || add_package_if_missing ca-certificates
   if [[ "${#MISSING_PACKAGES[@]}" -gt 0 ]]; then
-    PLAN_ACTIONS+=("Install missing base packages via apt: ${MISSING_PACKAGES[*]}")
+    PLAN_ACTIONS+=("通过 apt 安装缺失的基础软件包：${MISSING_PACKAGES[*]}")
   fi
 
   if ! have_cmd docker; then
     NEED_DOCKER=1
-    PLAN_ACTIONS+=("Install Docker Engine + Compose plugin from Docker's official APT source (Debian ${OS_CODENAME})")
+    PLAN_ACTIONS+=("从 Docker 官方 APT 源安装 Docker Engine + Compose 插件（Debian ${OS_CODENAME}）")
   else
     if ! docker info >/dev/null 2>&1; then
       NEED_DOCKER_START=1
-      PLAN_ACTIONS+=("Start the existing Docker daemon (never reinstall or remove Docker)")
+      PLAN_ACTIONS+=("启动已有的 Docker 守护进程（绝不重装或卸载 Docker）")
     fi
     if ! docker compose version >/dev/null 2>&1; then
       NEED_COMPOSE=1
-      PLAN_ACTIONS+=("Install docker-compose-plugin from Docker's official APT source (existing Docker Engine stays untouched)")
+      PLAN_ACTIONS+=("从 Docker 官方 APT 源仅安装 docker-compose-plugin（已有 Docker Engine 保持不动）")
     fi
   fi
 
   if ! have_cmd tailscale; then
     NEED_TAILSCALE=1
-    PLAN_ACTIONS+=("Install Tailscale from its official APT source (Debian ${OS_CODENAME}) and start tailscaled")
+    PLAN_ACTIONS+=("从 Tailscale 官方 APT 源安装 Tailscale（Debian ${OS_CODENAME}）并启动 tailscaled")
   fi
   if have_cmd tailscale || [[ "$NEED_TAILSCALE" == "1" ]]; then
     if ! grep -Eq '"BackendState"[[:space:]]*:[[:space:]]*"Running"' <<<"$(tailscale status --json 2>/dev/null || true)"; then
       NEED_TAILSCALE_CONNECT=1
       if [[ -n "${DSH_TAILSCALE_AUTHKEY:-${TS_AUTHKEY:-}}" ]]; then
-        PLAN_ACTIONS+=("Connect Tailscale with the provided auth key")
+        PLAN_ACTIONS+=("使用提供的 auth key 连接 Tailscale")
       else
-        PLAN_ACTIONS+=("Connect Tailscale via 'tailscale up' (browser authorization required)")
+        PLAN_ACTIONS+=("执行 'tailscale up' 连接 Tailscale（需要浏览器授权）")
       fi
     fi
   fi
@@ -132,15 +132,15 @@ build_plan() {
 
 print_plan() {
   if [[ "${#PLAN_ACTIONS[@]}" -eq 0 ]]; then
-    ok "environment already complete — no changes needed"
+    ok "环境已完整，无需改动"
     return 0
   fi
-  printf '\nThe installer will prepare the environment automatically:\n'
+  printf '\n安装器将自动准备运行环境：\n'
   local a
   for a in "${PLAN_ACTIONS[@]}"; do
     printf '  - %s\n' "$a"
   done
-  printf '\nSafety: existing Docker is never uninstalled or reinstalled; no docker prune is ever run.\n\n'
+  printf '\n安全说明：不会卸载或重装已有 Docker，也不会执行任何 docker prune。\n\n'
 }
 
 apt_update_once() {
@@ -161,14 +161,14 @@ apt_install() {
 ensure_docker_apt_source() {
   if grep -qs 'download\.docker\.com/linux/debian' \
       /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null; then
-    log "Docker official APT source already configured"
+    log "Docker 官方 APT 源已配置"
     return 0
   fi
-  log "adding Docker official APT source (suite: ${OS_CODENAME})"
+  log "添加 Docker 官方 APT 源（suite: ${OS_CODENAME}）"
   install -m 0755 -d /etc/apt/keyrings
   curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
     https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc || {
-      err "failed to download the Docker APT signing key"
+      err "下载 Docker APT 签名密钥失败"
       return 1
     }
   chmod a+r /etc/apt/keyrings/docker.asc
@@ -181,15 +181,15 @@ ensure_docker_apt_source() {
 ensure_tailscale_apt_source() {
   if grep -qs 'pkgs\.tailscale\.com' \
       /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null; then
-    log "Tailscale official APT source already configured"
+    log "Tailscale 官方 APT 源已配置"
     return 0
   fi
-  log "adding Tailscale official APT source (suite: ${OS_CODENAME})"
+  log "添加 Tailscale 官方 APT 源（suite: ${OS_CODENAME}）"
   install -m 0755 -d /usr/share/keyrings
   curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
     "https://pkgs.tailscale.com/stable/debian/${OS_CODENAME}.noarmor.gpg" \
     -o /usr/share/keyrings/tailscale-archive-keyring.gpg || {
-      err "failed to download the Tailscale APT signing key"
+      err "下载 Tailscale APT 签名密钥失败"
       return 1
     }
   chmod 644 /usr/share/keyrings/tailscale-archive-keyring.gpg
@@ -202,11 +202,11 @@ ensure_tailscale_apt_source() {
 start_service() {
   local unit="$1"
   if ! have_cmd systemctl; then
-    err "systemctl not found; start the $unit service manually"
+    err "未找到 systemctl；请手动启动 $unit 服务"
     return 1
   fi
   systemctl enable --now "$unit" >/dev/null 2>&1 || systemctl start "$unit" >/dev/null 2>&1 || {
-    err "failed to start service: $unit"
+    err "启动服务失败：$unit"
     return 1
   }
 }
@@ -233,7 +233,7 @@ tailscale_backend_state() {
 configure_tailscale() {
   local state key host i
   if ! have_cmd tailscale; then
-    err "tailscale CLI still missing after installation"
+    err "安装后仍找不到 tailscale 命令"
     return 1
   fi
   if have_cmd systemctl; then
@@ -243,19 +243,19 @@ configure_tailscale() {
   if [[ "$state" != "Running" ]]; then
     key="${DSH_TAILSCALE_AUTHKEY:-${TS_AUTHKEY:-}}"
     if [[ -n "$key" ]]; then
-      log "connecting Tailscale with the provided auth key"
+      log "使用提供的 auth key 连接 Tailscale"
       if ! tailscale up --authkey "$key" --accept-dns >/dev/null; then
-        err "tailscale up with the provided auth key failed"
+        err "使用提供的 auth key 执行 tailscale up 失败"
         return 1
       fi
     elif have_tty; then
-      log "Tailscale is not connected. Running 'tailscale up' — open the printed URL in a browser to authorize this device."
+      log "Tailscale 尚未连接。正在执行 'tailscale up' —— 请在浏览器打开输出的链接授权本设备。"
       if ! tailscale up --accept-dns < "$DSH_TTY_DEVICE"; then
-        err "tailscale up failed; authorize the device and re-run the installer"
+        err "tailscale up 失败；请授权设备后重新运行安装器"
         return 1
       fi
     else
-      err "Tailscale is not connected and no terminal is available. Run 'tailscale up' or pass DSH_TAILSCALE_AUTHKEY=tskey-auth-... and re-run."
+      err "Tailscale 未连接且没有可用终端。请执行 'tailscale up'，或传入 DSH_TAILSCALE_AUTHKEY=tskey-auth-... 后重试。"
       return 1
     fi
     for i in $(seq 1 15); do
@@ -264,49 +264,49 @@ configure_tailscale() {
       sleep 2
     done
     if [[ "$state" != "Running" ]]; then
-      err "Tailscale did not reach Running state (last state: ${state:-unknown})"
+      err "Tailscale 未进入 Running 状态（最后状态：${state:-unknown}）"
       return 1
     fi
   fi
-  ok "Tailscale connected"
+  ok "Tailscale 已连接"
   host="$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' 2>/dev/null | sed 's/\.$//' || true)"
   if [[ -n "$host" ]]; then
-    ok "Tailscale MagicDNS name: $host"
+    ok "Tailscale MagicDNS 名称：$host"
   else
-    warn "MagicDNS name is empty. Enable MagicDNS and HTTPS in the Tailscale admin console, then re-run."
+    warn "MagicDNS 名称为空。请在 Tailscale 管理后台启用 MagicDNS 和 HTTPS 后重试。"
   fi
 }
 
 apply_plan() {
   if [[ "${#MISSING_PACKAGES[@]}" -gt 0 ]]; then
-    log "installing missing base packages: ${MISSING_PACKAGES[*]}"
-    apt_install "${MISSING_PACKAGES[@]}" || die "apt-get install failed for base packages"
+    log "安装缺失的基础软件包：${MISSING_PACKAGES[*]}"
+    apt_install "${MISSING_PACKAGES[@]}" || die "基础软件包 apt-get install 失败"
   fi
 
   if [[ "$NEED_DOCKER" == "1" ]]; then
-    ensure_docker_apt_source || die "could not configure the Docker APT source"
-    log "installing Docker Engine and Compose plugin (Docker official repo, suite ${OS_CODENAME})"
-    apt_install docker-ce docker-ce-cli containerd.io docker-compose-plugin || die "Docker installation failed"
-    start_service docker || die "could not start the Docker daemon"
-    wait_docker_ready || die "Docker daemon is not ready after installation"
-    ok "Docker installed and running"
+    ensure_docker_apt_source || die "配置 Docker APT 源失败"
+    log "安装 Docker Engine 与 Compose 插件（Docker 官方源，suite ${OS_CODENAME}）"
+    apt_install docker-ce docker-ce-cli containerd.io docker-compose-plugin || die "Docker 安装失败"
+    start_service docker || die "无法启动 Docker 守护进程"
+    wait_docker_ready || die "安装后 Docker 守护进程未就绪"
+    ok "Docker 已安装并运行"
   elif [[ "$NEED_DOCKER_START" == "1" ]]; then
-    log "starting the existing Docker daemon (not reinstalling)"
-    start_service docker || die "could not start Docker"
-    wait_docker_ready || die "Docker daemon did not become ready"
+    log "启动已有的 Docker 守护进程（不会重装）"
+    start_service docker || die "无法启动 Docker"
+    wait_docker_ready || die "Docker 守护进程未就绪"
   fi
 
   if [[ "$NEED_DOCKER" == "0" && "$NEED_COMPOSE" == "1" ]]; then
-    ensure_docker_apt_source || die "could not configure the Docker APT source"
-    log "installing docker-compose-plugin only (existing Docker Engine is left untouched)"
-    apt_install docker-compose-plugin || die "docker-compose-plugin installation failed"
+    ensure_docker_apt_source || die "配置 Docker APT 源失败"
+    log "仅安装 docker-compose-plugin（已有的 Docker Engine 保持不动）"
+    apt_install docker-compose-plugin || die "docker-compose-plugin 安装失败"
   fi
 
   if [[ "$NEED_TAILSCALE" == "1" ]]; then
-    ensure_tailscale_apt_source || die "could not configure the Tailscale APT source"
-    log "installing Tailscale (official repo, suite ${OS_CODENAME})"
-    apt_install tailscale || die "Tailscale installation failed"
-    ok "Tailscale installed"
+    ensure_tailscale_apt_source || die "配置 Tailscale APT 源失败"
+    log "安装 Tailscale（官方源，suite ${OS_CODENAME}）"
+    apt_install tailscale || die "Tailscale 安装失败"
+    ok "Tailscale 已安装"
   fi
 
   # Recompute connectivity now that tools/Tailscale are present.
@@ -324,24 +324,24 @@ bootstrap_deps() {
   print_plan
 
   if [[ "$DRY_RUN" == "1" ]]; then
-    log "dry-run: no changes were made"
+    log "dry-run：未做任何改动"
     return 0
   fi
   if [[ "${#PLAN_ACTIONS[@]}" -eq 0 ]]; then
     return 0
   fi
   if [[ "$AUTO_INSTALL" != "1" ]]; then
-    die "environment is missing dependencies and automatic installation is disabled (--no-auto-install). Install them manually and re-run."
+    die "环境缺少依赖且已禁用自动安装（--no-auto-install）。请手动安装后重试。"
   fi
   if ! have_cmd apt-get; then
-    die "apt-get not found; this installer prepares Debian environments automatically but cannot install packages without apt"
+    die "未找到 apt-get；本安装器可自动准备 Debian 环境，但没有 apt 无法安装软件包"
   fi
   require_root
-  if ! confirm "Apply the environment plan above automatically?" y; then
-    die "automatic environment setup declined; install the missing pieces manually and re-run"
+  if ! confirm "是否自动执行以上环境准备计划？" y; then
+    die "已拒绝自动环境准备；请手动补齐缺失项后重试"
   fi
   apply_plan
-  ok "environment prepared"
+  ok "环境准备完成"
 }
 
 usage() {
@@ -369,7 +369,7 @@ main() {
       --yes|-y) export DSH_ASSUME_YES=1; shift ;;
       --no-auto-install) AUTO_INSTALL=0; shift ;;
       --dry-run) DRY_RUN=1; shift ;;
-      *) usage >&2; die "unknown argument: $1" ;;
+      *) usage >&2; die "未知参数：$1" ;;
     esac
   done
   bootstrap_deps

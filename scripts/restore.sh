@@ -36,9 +36,9 @@ on_exit() {
     rm -rf "$TMP_DIR"
   fi
   if [[ "$rc" -ne 0 && "$ROLLBACK_ARMED" == "1" ]]; then
-    err "restore failed (exit $rc); rolling back resources created by this restore"
+    err "恢复失败（退出码 $rc），正在回滚本次恢复创建的资源"
     if ! bash "$SCRIPT_DIR/cleanup.sh" rollback-install; then
-      err "automatic rollback reported errors; inspect logs in $DSH_LOG_DIR"
+      err "自动回滚报告了错误，请查看日志 $DSH_LOG_DIR"
     fi
   fi
   exit "$rc"
@@ -50,14 +50,14 @@ verify_outer_checksum() {
     expected="$(awk 'NF>=1 {print $1; exit}' "$sidecar")"
     actual="$(sha256sum "$pkg" | awk '{print $1}')"
     if [[ "$expected" != "$actual" ]]; then
-      die "outer SHA256 mismatch for $pkg (expected $expected, got $actual)"
+      die "$pkg 外层 SHA256 不匹配（期望 $expected，实际 $actual）"
     fi
-    ok "outer SHA256 verified: $(basename "$pkg")"
+    ok "外层 SHA256 已校验：$(basename "$pkg")"
     return 0
   fi
-  warn "no sidecar ${pkg}.sha256 found; outer integrity is not independently verified"
+  warn "找不到 ${pkg}.sha256 校验文件；外层完整性未独立验证"
   if [[ "${DSH_ASSUME_YES:-0}" != "1" ]] && have_tty; then
-    confirm "Continue restore without an outer checksum?" n || die "restore cancelled"
+    confirm "没有外层校验，是否继续恢复？" n || die "已取消恢复"
   fi
 }
 
@@ -71,23 +71,23 @@ decrypt_if_needed() {
   pass="${DSH_RESTORE_PASSPHRASE:-}"
   if [[ -z "$pass" ]]; then
     if ! have_tty; then
-      die "package is encrypted but DSH_RESTORE_PASSPHRASE is not set and no terminal is available"
+      die "迁移包已加密，但未设置 DSH_RESTORE_PASSPHRASE 且没有可用终端"
     fi
     pass="$(tty_prompt_secret 'Decryption passphrase: ')"
   fi
   out="$TMP_DIR/package.tar.gz"
   if ! printf '%s\n' "$pass" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass stdin -in "$pkg" -out "$out" 2>/dev/null; then
     rm -f "$out"
-    die "decryption failed (wrong passphrase or damaged package)"
+    die "解密失败（口令错误或迁移包损坏）"
   fi
   printf '%s' "$out"
 }
 
 extract_safely() {
   local archive="$1" dest="$2" listing
-  listing="$(tar -tzf "$archive" 2>/dev/null)" || die "package is not a valid gzip tar archive"
+  listing="$(tar -tzf "$archive" 2>/dev/null)" || die "迁移包不是有效的 gzip tar 归档"
   if grep -Eq '(^|/)\.\.(/|$)|^/' <<<"$listing"; then
-    die "package contains unsafe paths (absolute or ..); refusing to extract"
+    die "迁移包包含不安全路径（绝对路径或 ..），拒绝解压"
   fi
   mkdir -p "$dest"
   tar -xzf "$archive" -C "$dest" --no-same-owner
@@ -106,13 +106,13 @@ locate_bundle_root() {
 
 verify_inner_checksums() {
   local root="$1"
-  [[ -f "$root/checksums.sha256" ]] || die "package has no checksums.sha256"
+  [[ -f "$root/checksums.sha256" ]] || die "迁移包缺少 checksums.sha256"
   if ! ( cd "$root" && sha256sum -c checksums.sha256 >/dev/null 2>&1 ); then
-    err "inner checksum verification failed; the package is damaged or was modified"
+    err "内部校验失败；迁移包已损坏或被修改"
     ( cd "$root" && sha256sum -c checksums.sha256 2>&1 | grep -v ': OK$' | head -20 >&2 ) || true
     return 1
   fi
-  ok "inner checksums verified"
+  ok "内部校验已通过"
 }
 
 verify_image_digests_after_load() {
@@ -126,19 +126,19 @@ verify_image_digests_after_load() {
       continue
     fi
     if ! docker image inspect "$ref" >/dev/null 2>&1; then
-      err "image from package is missing after docker load: $ref"
+      err "docker load 后缺少迁移包中的镜像：$ref"
       return 1
     fi
     repo="${ref%:*}"
     tag="${ref##*:}"
     current="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:$tag" 2>/dev/null | awk -F@ 'NF==2 {print $2}' || true)"
     if [[ -z "$current" ]]; then
-      warn "loaded image $ref has no RepoDigest (docker load does not always restore digests); integrity relies on the package checksum"
+      warn "加载的镜像 $ref 没有 RepoDigest（docker load 不总会恢复 digest）；完整性依赖迁移包校验"
     elif ! grep -Fxq -- "$want" <<<"$current"; then
-      err "image digest mismatch for $ref: loaded '${current//$'\n'/,}', expected $want"
+      err "$ref 的镜像 digest 不匹配：实际 '${current//$'\n'/,}'，期望 $want"
       return 1
     else
-      ok "image digest verified: $ref@$want"
+      ok "镜像 digest 已校验：$ref@$want"
     fi
   done < "$digests_file"
 }
@@ -149,7 +149,7 @@ restore_package() {
   local d key old_name file new_name
   local dsh_ref caddy_ref arch_check
 
-  [[ -f "$pkg" ]] || die "package not found: $pkg"
+  [[ -f "$pkg" ]] || die "找不到迁移包：$pkg"
 
   # 1. Outer integrity + decrypt + safe extract + inner checksums.
   verify_outer_checksum "$pkg"
@@ -159,45 +159,45 @@ restore_package() {
   trap 'rc=$?; [[ -n "${TMP_DIR:-}" && -d "$TMP_DIR" ]] && rm -rf "$TMP_DIR"; exit $rc' EXIT
   outer_tar="$(decrypt_if_needed "$pkg")"
   extract_safely "$outer_tar" "$TMP_DIR/extract"
-  root="$(locate_bundle_root "$TMP_DIR/extract")" || die "no manifest.json found in package"
+  root="$(locate_bundle_root "$TMP_DIR/extract")" || die "迁移包中找不到 manifest.json"
   verify_inner_checksums "$root"
 
   kind="$(jq -r '.kind // empty' "$root/manifest.json")"
   arch="$(jq -r '.arch // empty' "$root/manifest.json")"
   if [[ "$arch" != "x86_64" && "$arch" != "amd64" ]]; then
-    die "package was created on architecture '${arch:-unknown}'; this release restores onto amd64 only"
+    die "迁移包创建于架构 '${arch:-unknown}'；本版本仅支持恢复到 amd64"
   fi
-  [[ "$kind" == "migration" || "$kind" == "backup" ]] || die "unsupported package kind: ${kind:-unknown}"
+  [[ "$kind" == "migration" || "$kind" == "backup" ]] || die "不支持的包类型：${kind:-unknown}"
   if [[ "$kind" == "backup" ]]; then
-    warn "this is a local backup, not a full migration package; images will be pulled from registries if missing"
+    warn "这是本地备份而非完整迁移包；缺失的镜像会从镜像仓库拉取"
   fi
 
   # 2. Preflight on the destination server.
   step "[restore 1/7] Preflight checks"
-  bash "$SCRIPT_DIR/preflight.sh" tools || die "required tools check failed"
-  bash "$SCRIPT_DIR/preflight.sh" os || die "OS check failed"
-  bash "$SCRIPT_DIR/preflight.sh" arch || die "architecture check failed"
-  bash "$SCRIPT_DIR/preflight.sh" docker || die "Docker check failed"
-  bash "$SCRIPT_DIR/preflight.sh" compose || die "Docker Compose check failed"
-  bash "$SCRIPT_DIR/preflight.sh" tailscale || die "Tailscale check failed (required for private HTTPS access)"
+  bash "$SCRIPT_DIR/preflight.sh" tools || die "必需工具检查未通过"
+  bash "$SCRIPT_DIR/preflight.sh" os || die "操作系统检查未通过"
+  bash "$SCRIPT_DIR/preflight.sh" arch || die "架构检查未通过"
+  bash "$SCRIPT_DIR/preflight.sh" docker || die "Docker 检查未通过"
+  bash "$SCRIPT_DIR/preflight.sh" compose || die "Docker Compose 检查未通过"
+  bash "$SCRIPT_DIR/preflight.sh" tailscale || die "Tailscale 检查未通过（私有 HTTPS 访问需要 Tailscale）"
 
   if [[ -f "$DSH_COMPOSE_ENV" && "$(manifest_state 2>/dev/null || true)" == "installed" ]]; then
-    die "an installation already exists at $DSH_BASE_DIR; remove it first (dshctl uninstall) or restore on a fresh server"
+    die "$DSH_BASE_DIR 已存在安装实例；请先移除（dshctl uninstall）或在全新服务器上恢复"
   fi
   if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=${DSH_PROJECT_NAME}" 2>/dev/null)" ]]; then
-    die "Docker Compose project '${DSH_PROJECT_NAME}' already has containers; refusing to restore over them"
+    die "Docker Compose 项目 '${DSH_PROJECT_NAME}' 已存在容器，拒绝覆盖恢复"
   fi
 
   # 3. New Tailscale identity determines the new public hostname.
   step "[restore 2/7] Tailscale identity and restore plan"
   ts_host="$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//')"
-  [[ -n "$ts_host" ]] || die "cannot determine this server's Tailscale MagicDNS name"
+  [[ -n "$ts_host" ]] || die "无法确定本服务器的 Tailscale MagicDNS 名称"
   pub="${DSH_RESTORE_PUBLIC_HOST:-$ts_host}"
   if [[ "$pub" != "$ts_host" ]]; then
-    die "requested public host '${pub}' does not match this server's Tailscale MagicDNS name '${ts_host}'"
+    die "请求的公网主机 '${pub}' 与本服务器 Tailscale MagicDNS 名称 '${ts_host}' 不一致"
   fi
   log "package: kind=${kind}, arch=${arch}, source commit=$(jq -r '.source_commit // "unknown"' "$root/manifest.json")"
-  log "this server will be reachable at https://${pub}/ (old server's Tailscale name is replaced)"
+  log "本服务器将通过 https://${pub}/ 访问（旧的 Tailscale 名称会被替换）"
 
   # 4. Manifest, directories and copied configuration.
   manifest_init "restoring"
@@ -216,9 +216,9 @@ restore_package() {
   mkdir -p "$DSH_LOG_DIR"
   install_runtime_copy "$DSH_APP_DIR"
 
-  cp -f "$root/compose.yaml" "$DSH_SOURCE_DIR/compose.yaml" || die "package is missing compose.yaml"
-  cp -f "$root/Caddyfile" "$DSH_CADDYFILE" || die "package is missing Caddyfile"
-  cp -f "$root/compose.env" "$DSH_COMPOSE_ENV" || die "package is missing compose.env"
+  cp -f "$root/compose.yaml" "$DSH_SOURCE_DIR/compose.yaml" || die "迁移包缺少 compose.yaml"
+  cp -f "$root/Caddyfile" "$DSH_CADDYFILE" || die "迁移包缺少 Caddyfile"
+  cp -f "$root/compose.env" "$DSH_COMPOSE_ENV" || die "迁移包缺少 compose.env"
   if [[ -f "$root/state.env" ]]; then
     cp -f "$root/state.env" "$DSH_STATE_ENV"
   else
@@ -238,41 +238,41 @@ restore_package() {
   # 5. Images: prefer the archive carried by a migration package.
   step "[restore 3/7] Images"
   if [[ -f "$root/images.tar" ]]; then
-    log "loading images from package: images.tar"
-    docker load -i "$root/images.tar" >/dev/null || die "docker load failed"
-    verify_image_digests_after_load "$root/image-digests.txt" || die "image digest verification failed"
+    log "从迁移包加载镜像：images.tar"
+    docker load -i "$root/images.tar" >/dev/null || die "docker load 失败"
+    verify_image_digests_after_load "$root/image-digests.txt" || die "镜像 digest 校验失败"
   fi
   dsh_ref="${DSH_IMAGE_REPOSITORY}:${DSH_IMAGE_VERSION}"
   caddy_ref="${DSH_CADDY_IMAGE}"
   if ! docker image inspect "$dsh_ref" >/dev/null 2>&1; then
-    log "DSH image not in package; pulling $dsh_ref"
-    docker pull "$dsh_ref" || die "failed to pull DSH image $dsh_ref"
+    log "迁移包中没有 DSH 镜像，正在拉取 $dsh_ref"
+    docker pull "$dsh_ref" || die "拉取 DSH 镜像失败：$dsh_ref"
   fi
   if ! docker image inspect "$caddy_ref" >/dev/null 2>&1; then
-    log "Caddy image not in package; pulling $caddy_ref"
-    docker pull "$caddy_ref" || die "failed to pull Caddy image $caddy_ref"
+    log "迁移包中没有 Caddy 镜像，正在拉取 $caddy_ref"
+    docker pull "$caddy_ref" || die "拉取 Caddy 镜像失败：$caddy_ref"
   fi
   for ref in "$dsh_ref" "$caddy_ref"; do
     arch_check="$(docker image inspect --format '{{.Architecture}}' "$ref" 2>/dev/null || true)"
-    [[ "$arch_check" == "amd64" ]] || die "image $ref has architecture '${arch_check:-missing}', expected amd64"
+    [[ "$arch_check" == "amd64" ]] || die "镜像 $ref 的架构为 '${arch_check:-缺失}'，期望 amd64"
   done
-  ok "images available: $dsh_ref, $caddy_ref"
+  ok "镜像已就绪：$dsh_ref、$caddy_ref"
 
   # 6. Volumes (project-prefixed, labelled, restored with numeric ownership).
   step "[restore 4/7] Data volumes"
   while IFS=$'\t' read -r key old_name file; do
     key="${key%$'\r'}"; old_name="${old_name%$'\r'}"; file="${file%$'\r'}"
     [[ -n "$key" && -n "$file" ]] || continue
-    [[ -f "$root/volumes/$file" ]] || die "package is missing volume archive volumes/$file"
+    [[ -f "$root/volumes/$file" ]] || die "迁移包缺少数据卷归档 volumes/$file"
     new_name="${DSH_PROJECT_NAME}_${key}"
     if docker volume inspect "$new_name" >/dev/null 2>&1; then
       if ! volume_has_managed_label "$new_name"; then
-        die "volume $new_name already exists without the managed label; refusing to touch it"
+        die "数据卷 $new_name 已存在但缺少 managed 标签，拒绝触碰"
       fi
       if ! volume_is_empty "$new_name"; then
-        die "volume $new_name already exists and is not empty; refusing to overwrite restored data"
+        die "数据卷 $new_name 已存在且非空，拒绝覆盖已恢复数据"
       fi
-      log "reusing empty managed volume $new_name"
+      log "复用空的 managed 数据卷 $new_name"
     else
       docker volume create \
         --label "${DSH_MANAGED_LABEL}=${DSH_MANAGED_VALUE}" \
@@ -280,25 +280,25 @@ restore_package() {
         "$new_name" >/dev/null
       manifest_add_resource volumes "$new_name" "$new_name"
     fi
-    log "restoring volume ${key} -> ${new_name} (from ${file}, original name ${old_name})"
-    restore_volume_archive "$new_name" "$root/volumes/$file" || die "failed to restore volume archive $file"
+    log "恢复数据卷 ${key} -> ${new_name}（来源 ${file}，原名称 ${old_name}）"
+    restore_volume_archive "$new_name" "$root/volumes/$file" || die "恢复数据卷归档 $file 失败"
   done < <(jq -r '.volumes[]? | [.key, .actual_name, .file] | @tsv' "$root/manifest.json")
 
   local lw_file wsdir
   lw_file="$(jq -r '.local_workspace.file // empty' "$root/manifest.json")"
   if [[ -n "$lw_file" ]]; then
     wsdir="${DSH_RESTORE_WORKSPACE_DIR:-$DSH_BASE_DIR/data/workspace}"
-    [[ -f "$root/volumes/$lw_file" ]] || die "package is missing local workspace archive volumes/$lw_file"
+    [[ -f "$root/volumes/$lw_file" ]] || die "迁移包缺少本地 workspace 归档 volumes/$lw_file"
     mkdir -p "$wsdir"
     if [[ -n "$(find "$wsdir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
-      die "restore target workspace directory is not empty: $wsdir (set DSH_RESTORE_WORKSPACE_DIR to an empty directory)"
+      die "恢复目标 workspace 目录非空：$wsdir（可用 DSH_RESTORE_WORKSPACE_DIR 指定空目录）"
     fi
-    tar -C "$wsdir" --numeric-owner -xzf "$root/volumes/$lw_file" || die "failed to restore local workspace archive"
+    tar -C "$wsdir" --numeric-owner -xzf "$root/volumes/$lw_file" || die "恢复本地 workspace 归档失败"
     chown 1000:1000 "$wsdir"
     file_env_set "$DSH_COMPOSE_ENV" DSH_DATA_MODE "local"
     file_env_set "$DSH_COMPOSE_ENV" DSH_DATA_DIR "$wsdir"
     file_env_set "$DSH_COMPOSE_ENV" DSH_WORKSPACE "$wsdir"
-    ok "local workspace restored to $wsdir"
+    ok "本地 workspace 已恢复到 $wsdir"
   else
     file_env_set "$DSH_COMPOSE_ENV" DSH_DATA_MODE "volume"
     file_env_set "$DSH_COMPOSE_ENV" DSH_DATA_DIR ""
@@ -308,17 +308,17 @@ restore_package() {
   # Optional gateway password reset on the new server.
   if [[ -n "${DSH_RESTORE_GATEWAY_PASSWORD:-}" ]]; then
     local hash
-    hash="$(bash "$SCRIPT_DIR/image-pull.sh" hash "$DSH_RESTORE_GATEWAY_PASSWORD")" || die "failed to hash new gateway password"
+    hash="$(bash "$SCRIPT_DIR/image-pull.sh" hash "$DSH_RESTORE_GATEWAY_PASSWORD")" || die "生成新网关密码哈希失败"
     file_env_set "$DSH_COMPOSE_ENV" DSH_GATEWAY_PASSWORD_HASH "$hash"
-    log "gateway password reset for this server"
+    log "已为本服务器重置网关密码"
   fi
 
   # 7. Deploy and verify.
   step "[restore 5/7] Deploy"
-  bash "$SCRIPT_DIR/deploy.sh" up || die "deployment after restore failed"
+  bash "$SCRIPT_DIR/deploy.sh" up || die "恢复后的部署失败"
 
   step "[restore 6/7] Health and security verification"
-  bash "$SCRIPT_DIR/healthcheck.sh" all || die "health check after restore failed"
+  bash "$SCRIPT_DIR/healthcheck.sh" all || die "恢复后的健康检查未通过"
 
   step "[restore 7/7] Commit restore"
   file_env_set "$DSH_STATE_ENV" DSH_STATE "installed"
@@ -362,10 +362,10 @@ main() {
           --package) PACKAGE="${2:?--package requires a path}"; shift 2 ;;
           --package=*) PACKAGE="${1#*=}"; shift ;;
           -y|--yes) export DSH_ASSUME_YES=1; shift ;;
-          *) die "unknown argument: $1" ;;
+          *) die "未知参数：$1" ;;
         esac
       done
-      [[ -n "$PACKAGE" ]] || die "usage: restore.sh restore --package PATH"
+      [[ -n "$PACKAGE" ]] || die "用法：restore.sh restore --package PATH"
       require_root
       restore_package
       ;;

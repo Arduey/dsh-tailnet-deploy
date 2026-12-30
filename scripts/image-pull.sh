@@ -24,7 +24,7 @@ MANUAL_ARCHIVE=""
 archive_path() {
   local path=$1
   [[ -n "$path" ]] || return 1
-  [[ -f "$path" ]] || die "image archive not found: $path"
+  [[ -f "$path" ]] || die "找不到镜像归档：$path"
   printf '%s' "$path"
 }
 
@@ -35,9 +35,9 @@ image_arch() {
 require_amd64_image() {
   local img="$1" arch
   arch="$(image_arch "$img")"
-  [[ -n "$arch" ]] || { err "image not present locally: $img"; return 1; }
+  [[ -n "$arch" ]] || { err "本地不存在镜像：$img"; return 1; }
   if [[ "$arch" != "amd64" ]]; then
-    err "image $img has architecture '${arch}', this release requires amd64"
+    err "镜像 $img 的架构为 '${arch}'，本版本要求 amd64"
     return 1
   fi
 }
@@ -61,21 +61,21 @@ verify_pinned_digest() {
   digest="$(image_digest_sha256 "$img")"
   if [[ -z "$pin" ]]; then
     if [[ -n "$digest" ]]; then
-      warn "no digest pin configured yet: $img resolves to $digest (fill the pin in config/defaults.env after verification)"
+      warn "尚未配置 digest pin：$img 解析为 $digest（验证后请填入 config/defaults.env）"
     else
-      warn "no digest pin configured and no RepoDigest present (image loaded from an archive?)"
+      warn "未配置 digest pin 且镜像没有 RepoDigest（镜像来自归档？）"
     fi
     return 0
   fi
   if [[ -z "$digest" ]]; then
-    err "digest pin is set ($pin) but $img has no RepoDigest (local archive?). Refusing to proceed."
+    err "已配置 digest pin（$pin）但 $img 没有 RepoDigest（本地归档？），拒绝继续。"
     return 1
   fi
   if [[ "$digest" != "$pin" ]]; then
-    err "image digest mismatch for $img: got $digest, pinned $pin"
+    err "$img 的镜像 digest 不匹配：实际 $digest，固定 $pin"
     return 1
   fi
-  ok "image digest verified: $img@$digest"
+  ok "镜像 digest 已校验：$img@$digest"
 }
 
 verify_dsh_image() {
@@ -83,23 +83,23 @@ verify_dsh_image() {
   require_amd64_image "$img" || return 1
   label_ver="$(image_label "$img" 'org.opencontainers.image.version')"
   if [[ "$label_ver" != "$DSH_IMAGE_VERSION" ]]; then
-    err "image version label mismatch for $img: label='${label_ver}', expected '${DSH_IMAGE_VERSION}'"
+    err "$img 的镜像版本 label 不匹配：label='${label_ver}'，期望 '${DSH_IMAGE_VERSION}'"
     return 1
   fi
   npm_label="$(image_label "$img" 'io.github.runzhliu.deepseek-harness.upstream.npm')"
   if [[ -n "$npm_label" && "$npm_label" != *"@deepseek-ai/dsh@${DSH_VERSION}"* ]]; then
-    err "image DSH version label mismatch for $img: ${npm_label} does not contain @deepseek-ai/dsh@${DSH_VERSION}"
+    err "$img 的 DSH 版本 label 不匹配：${npm_label} 不包含 @deepseek-ai/dsh@${DSH_VERSION}"
     return 1
   fi
   digest="$(image_digest_sha256 "$img")"
   verify_pinned_digest "$img" "${DSH_IMAGE_DIGEST_AMD64:-}" || return 1
-  ok "DSH image verified: $img (amd64, DSH ${DSH_VERSION}, image ${DSH_IMAGE_VERSION}${digest:+, digest $digest})"
+  ok "DSH 镜像已校验：$img（amd64，DSH ${DSH_VERSION}，镜像 ${DSH_IMAGE_VERSION}${digest:+, digest $digest}）"
 }
 
 load_image_archive() {
   local archive="$1" out ref
   archive="$(archive_path "$archive")" || return 1
-  out="$(docker load -i "$archive" 2>&1)" || { err "docker load failed for $archive: $out"; return 1; }
+  out="$(docker load -i "$archive" 2>&1)" || { err "docker load 失败：$archive：$out"; return 1; }
   ref="$(printf '%s\n' "$out" | sed -n 's/^Loaded image: //p' | tail -n1)"
   if [[ -n "$ref" ]]; then
     printf '%s' "$ref"
@@ -114,7 +114,7 @@ load_image_archive() {
     printf '%s' "${DSH_IMAGE_REPOSITORY_GHCR}:${DSH_IMAGE_VERSION}"
     return 0
   fi
-  err "could not determine loaded image reference from docker load output"
+  err "无法从 docker load 输出中确定镜像引用"
   return 1
 }
 
@@ -124,7 +124,7 @@ pull_dsh_image() {
 
   # Explicit manual archive wins when provided (offline installs).
   if [[ -n "$MANUAL_ARCHIVE" ]]; then
-    log "loading manual DSH image archive: $MANUAL_ARCHIVE"
+    log "加载手动 DSH 镜像归档：$MANUAL_ARCHIVE"
     loaded="$(load_image_archive "$MANUAL_ARCHIVE")" || return 1
     if verify_dsh_image "$loaded"; then
       file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_REPOSITORY "${loaded%:*}"
@@ -139,17 +139,17 @@ pull_dsh_image() {
     [[ -n "$repo" ]] || continue
     img="${repo}:${DSH_IMAGE_VERSION}"
     tried+=("$img")
-    log "pulling DSH image: $img"
+    log "拉取 DSH 镜像：$img"
     if docker pull "$img" >/dev/null 2>&1; then
       if verify_dsh_image "$img"; then
         file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_REPOSITORY "$repo"
         file_env_set "$DSH_STATE_ENV" DSH_IMAGE_DIGEST_RESOLVED "$(image_digest_sha256 "$img")"
         return 0
       fi
-      err "pulled image failed verification: $img"
+      err "拉取的镜像未通过校验：$img"
       return 1
     fi
-    warn "pull failed: $img"
+    warn "拉取失败：$img"
   done
 
   # Registries exhausted; look for a local archive the user may have placed.
@@ -168,7 +168,7 @@ pull_dsh_image() {
     fi
   fi
 
-  err "could not obtain DSH image. Tried: ${tried[*]}. Provide an OCI/Docker archive with --archive PATH."
+  err "无法获取 DSH 镜像。已尝试：${tried[*]}。请用 --archive PATH 提供 OCI/Docker 归档。"
   return 1
 }
 
@@ -177,17 +177,17 @@ verify_caddy_image() {
   require_amd64_image "$img" || return 1
   ver="$(docker run --rm --network none --entrypoint caddy "$img" version 2>/dev/null | tail -n1 || true)"
   if [[ "$ver" != *"v${DSH_CADDY_IMAGE_TAG%-alpine}"* && "$ver" != *"v${DSH_CADDY_IMAGE_TAG}"* ]]; then
-    err "unexpected caddy version for $img: '${ver:-<none>}' (expected v${DSH_CADDY_IMAGE_TAG%-alpine})"
+    err "$img 的 caddy 版本异常：'${ver:-<none>}'（期望 v${DSH_CADDY_IMAGE_TAG%-alpine}）"
     return 1
   fi
   if [[ "$local_build" == "1" ]]; then
     # Locally built FROM-scratch image: its integrity is the SHA512-pinned
     # official binary tarball, not a registry RepoDigest.
-    ok "Caddy image verified (local build from SHA512-pinned official binary): $img ($ver, amd64)"
+    ok "Caddy 镜像已校验（由 SHA512 固定的官方二进制本地构建）：$img（$ver，amd64）"
     return 0
   fi
   verify_pinned_digest "$img" "${DSH_CADDY_DIGEST_AMD64:-}" || return 1
-  ok "Caddy image verified: $img ($ver, amd64)"
+  ok "Caddy 镜像已校验：$img（$ver，amd64）"
 }
 
 # Build a FROM-scratch Caddy image from the official GitHub release binary.
@@ -202,33 +202,33 @@ build_caddy_from_official_binary() {
   pin="${CADDY_BINARY_TARBALL_SHA512_AMD64:-}"
   arch="$(uname -m)"
   if [[ "$arch" != "x86_64" ]]; then
-    err "local Caddy binary build supports amd64 only (host arch: $arch)"
+    err "本地 Caddy 二进制构建仅支持 amd64（当前主机架构：$arch）"
     return 1
   fi
   if [[ -z "$pin" ]]; then
-    err "CADDY_BINARY_TARBALL_SHA512_AMD64 is empty; refusing to build an unverified binary"
+    err "CADDY_BINARY_TARBALL_SHA512_AMD64 为空，拒绝构建未校验的二进制"
     return 1
   fi
   url="${CADDY_BINARY_URL_TEMPLATE//\{arch\}/amd64}"
   work="$(mktemp -d)"
   archive="$work/caddy.tar.gz"
-  log "downloading official Caddy ${ver} binary from GitHub Releases"
+  log "从 GitHub Releases 下载官方 Caddy ${ver} 二进制"
   if ! curl -4 -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 300 -o "$archive" "$url"; then
-    err "failed to download $url"
+    err "下载失败：$url"
     rm -rf "$work"
     return 1
   fi
   actual="$(sha512sum "$archive" | awk '{print $1}')"
   if [[ "$actual" != "$pin" ]]; then
-    err "Caddy binary tarball SHA512 mismatch: got $actual, pinned $pin"
+    err "Caddy 二进制包 SHA512 不匹配：实际 $actual，固定 $pin"
     rm -rf "$work"
     return 1
   fi
-  ok "Caddy binary tarball SHA512 verified"
+  ok "Caddy 二进制包 SHA512 已校验"
 
   mkdir -p "$work/ctx"
   if ! tar -xzf "$archive" -C "$work/ctx" --no-same-owner; then
-    err "failed to extract Caddy binary tarball"
+    err "解压 Caddy 二进制包失败"
     rm -rf "$work"
     return 1
   fi
@@ -239,7 +239,7 @@ build_caddy_from_official_binary() {
     fi
   fi
   if [[ ! -f "$work/ctx/caddy" ]]; then
-    err "caddy binary not found in the official tarball"
+    err "官方压缩包中未找到 caddy 二进制"
     rm -rf "$work"
     return 1
   fi
@@ -266,11 +266,11 @@ CMD ["run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
 DOCKERFILE
 
   img="${CADDY_BINARY_LOCAL_IMAGE:-dsh-tailnet-deploy/caddy:${ver}}"
-  log "building local Caddy image ${img} from the verified official binary (FROM scratch)"
+  log "使用已校验的官方二进制本地构建 Caddy 镜像 ${img}（FROM scratch）"
   if ! docker build -t "$img" -f "$work/ctx/Dockerfile" "$work/ctx"; then
-    warn "default docker build failed; retrying with the legacy builder"
+    warn "默认 docker build 失败，改用旧版构建器重试"
     if ! DOCKER_BUILDKIT=0 docker build -t "$img" -f "$work/ctx/Dockerfile" "$work/ctx"; then
-      err "failed to build the local Caddy image"
+      err "本地 Caddy 镜像构建失败"
       rm -rf "$work"
       return 1
     fi
@@ -284,7 +284,7 @@ pull_caddy_image() {
   local img="${DSH_CADDY_IMAGE_DOCKERHUB}" loaded="" url=""
 
   if [[ -n "$MANUAL_ARCHIVE" ]]; then
-    log "loading manual Caddy image archive: $MANUAL_ARCHIVE"
+    log "加载手动 Caddy 镜像归档：$MANUAL_ARCHIVE"
     loaded="$(load_image_archive "$MANUAL_ARCHIVE")" || return 1
     if verify_caddy_image "$loaded"; then
       file_env_set "$DSH_COMPOSE_ENV" DSH_CADDY_IMAGE "$loaded"
@@ -294,7 +294,7 @@ pull_caddy_image() {
   fi
 
   if docker image inspect "$img" >/dev/null 2>&1; then
-    log "using already-present Caddy image: $img"
+    log "使用已存在的 Caddy 镜像：$img"
     if verify_caddy_image "$img"; then
       file_env_set "$DSH_COMPOSE_ENV" DSH_CADDY_IMAGE "$img"
       return 0
@@ -302,20 +302,20 @@ pull_caddy_image() {
     return 1
   fi
 
-  log "pulling Caddy image from Docker Hub: $img"
+  log "从 Docker Hub 拉取 Caddy 镜像：$img"
   if docker pull "$img" >/dev/null 2>&1 && verify_caddy_image "$img"; then
     file_env_set "$DSH_COMPOSE_ENV" DSH_CADDY_IMAGE "$img"
     file_env_set "$DSH_STATE_ENV" DSH_CADDY_SOURCE "dockerhub"
     return 0
   fi
-  warn "Docker Hub pull failed for Caddy; trying GitHub Release archive"
+  warn "Caddy 从 Docker Hub 拉取失败，尝试 GitHub Release 归档"
 
   local release_template="${DSH_CADDY_RELEASE_URL_TEMPLATE:-}"
   if [[ "$release_template" == *"OWNER"* && -n "${DSH_DEPLOY_REPO:-}" && "$DSH_DEPLOY_REPO" != *"OWNER"* ]]; then
     release_template="https://github.com/${DSH_DEPLOY_REPO}/releases/latest/download/caddy-${DSH_CADDY_IMAGE_TAG}-{arch}.tar.gz"
   fi
   if [[ "$release_template" == *"OWNER"* || -z "$release_template" ]]; then
-    log "no published Caddy release archive configured yet; skipping that route"
+    log "尚未配置已发布的 Caddy Release 归档，跳过该路线"
   else
     url="${release_template//\{arch\}/amd64}"
     local tmpdir
@@ -333,13 +333,13 @@ pull_caddy_image() {
 
   # Fully automatic route: official Caddy binary (SHA512-pinned) built into a
   # FROM-scratch image locally. Requires only GitHub reachability.
-  warn "trying local build from the official Caddy ${CADDY_BINARY_VERSION:-?} binary"
+  warn "尝试用官方 Caddy ${CADDY_BINARY_VERSION:-?} 二进制本地构建"
   if build_caddy_from_official_binary && verify_caddy_image "$LOCAL_CADDY_IMAGE" 1; then
     file_env_set "$DSH_COMPOSE_ENV" DSH_CADDY_IMAGE "$LOCAL_CADDY_IMAGE"
     file_env_set "$DSH_STATE_ENV" DSH_CADDY_SOURCE "official-binary-local-build"
     return 0
   fi
-  warn "local Caddy binary build failed"
+  warn "本地 Caddy 二进制构建失败"
 
   if have_tty; then
     local path
@@ -355,21 +355,21 @@ pull_caddy_image() {
     fi
   fi
 
-  err "could not obtain Caddy image by any route (Docker Hub, release archive, official binary build, manual archive)."
+  err "所有路线均无法获取 Caddy 镜像（Docker Hub、Release 归档、官方二进制构建、手动归档）。"
   return 1
 }
 
 caddy_hash_password() {
   local plaintext="$1" img="${DSH_CADDY_IMAGE:-$DSH_CADDY_IMAGE_DOCKERHUB}" out hash
-  [[ -n "$plaintext" ]] || { err "empty password"; return 1; }
+  [[ -n "$plaintext" ]] || { err "密码为空"; return 1; }
   out="$(docker run --rm --network none "$img" hash-password --plaintext "$plaintext" 2>/dev/null)" || {
-    err "failed to generate bcrypt hash with $img"
+    err "使用 $img 生成 bcrypt 哈希失败"
     return 1
   }
   # shellcheck disable=SC2016 # regex literal, not shell expansion
   hash="$(printf '%s\n' "$out" | grep -E '^\$2[aby]\$' | tail -n1)"
   [[ -n "$hash" ]] || hash="$(printf '%s\n' "$out" | tail -n1)"
-  [[ "$hash" == \$2* ]] || { err "unexpected hash-password output"; return 1; }
+  [[ "$hash" == \$2* ]] || { err "hash-password 输出异常"; return 1; }
   printf '%s' "$hash"
 }
 

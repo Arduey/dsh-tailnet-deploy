@@ -78,7 +78,7 @@ assert_contains "$caddy" "respond @wrong_host 421" "wrong Host responds 421"
 t_begin "healthcheck asserts 421 for wrong Host without credentials"
 hc="$(cat "$PROJECT_DIR/scripts/healthcheck.sh")"
 assert_contains "$hc" 'Host: wrong.invalid' "healthcheck sends a wrong Host"
-assert_contains "$hc" 'gateway rejects unexpected Host header (HTTP 421)' "healthcheck expects 421 for wrong Host"
+assert_contains "$hc" '网关拒绝异常 Host 头（HTTP 421）' "healthcheck expects 421 for wrong Host"
 assert_not_contains "$hc" '-u "probe:wrong"' "healthcheck no longer relies on throwaway credentials"
 
 t_end

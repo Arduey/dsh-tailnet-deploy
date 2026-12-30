@@ -228,7 +228,8 @@ for f in install.sh uninstall.sh dshctl scripts/*.sh tests/*.sh; do bash -n "$f"
 
 # 单元测试（无需 Docker；缺少 jq 时自动跳过相关用例）
 for t in tests/test-download.sh tests/test-bootstrap.sh tests/test-cleanup.sh \
-         tests/test-backup.sh tests/test-restore.sh tests/test-installer.sh; do
+         tests/test-backup.sh tests/test-restore.sh tests/test-installer.sh \
+         tests/test-interactive.sh; do
   bash "$t"
 done
 

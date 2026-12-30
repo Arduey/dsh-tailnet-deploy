@@ -91,7 +91,7 @@ parse_args() {
       --no-auto-install) OPT_NO_AUTO_INSTALL=1; shift ;;
       -y|--yes|--non-interactive) ASSUME_YES=1; shift ;;
       -h|--help) usage; exit 0 ;;
-      *) usage >&2; die "unknown argument: $1" ;;
+      *) usage >&2; die "未知参数：$1" ;;
     esac
   done
 }
@@ -108,9 +108,9 @@ on_exit() {
   local rc=$?
   trap - EXIT INT TERM
   if [[ "$rc" -ne 0 && "$ROLLBACK_ARMED" == "1" ]]; then
-    err "installation failed (exit $rc); rolling back resources created by this run"
+    err "安装失败（退出码 $rc），正在回滚本次安装创建的资源"
     if ! bash "$SCRIPT_DIR/scripts/cleanup.sh" rollback-install; then
-      err "automatic rollback reported errors; inspect logs in $DSH_LOG_DIR and manifest $DSH_MANIFEST"
+      err "自动回滚报告了错误，请查看日志 $DSH_LOG_DIR 和清单 $DSH_MANIFEST"
     fi
   fi
   exit "$rc"
@@ -120,8 +120,8 @@ on_exit() {
 # Restore mode
 # ---------------------------------------------------------------------------
 run_restore_mode() {
-  [[ -f "$RESTORE_PACKAGE" ]] || die "migration package not found: $RESTORE_PACKAGE"
-  log "restore mode: $RESTORE_PACKAGE"
+  [[ -f "$RESTORE_PACKAGE" ]] || die "找不到迁移包：$RESTORE_PACKAGE"
+  log "恢复模式：$RESTORE_PACKAGE"
   mkdir -p "$DSH_BASE_DIR"
   install_runtime_copy "$DSH_APP_DIR"
   export DSH_BASE_DIR DSH_PROJECT_NAME
@@ -141,22 +141,22 @@ run_restore_mode() {
 collect_options() {
   local detected_host
 
-  step "[7/14] DSH pinned version"
-  printf '  DSH software version : %s\n' "$DSH_VERSION"
-  printf '  Image revision       : %s\n' "$DSH_IMAGE_VERSION"
-  printf '  Upstream commit      : %s\n' "$DSH_SOURCE_COMMIT"
-  printf '  Source repository    : %s\n' "$DSH_SOURCE_REPO"
-  confirm "Continue with these pinned versions?" y || die "only the pinned version is supported by this release"
+  step "[7/14] DSH 固定版本"
+  printf '  DSH 软件版本   : %s\n' "$DSH_VERSION"
+  printf '  镜像修订版本   : %s\n' "$DSH_IMAGE_VERSION"
+  printf '  上游固定 commit: %s\n' "$DSH_SOURCE_COMMIT"
+  printf '  上游仓库       : %s\n' "$DSH_SOURCE_REPO"
+  confirm "是否继续使用以上固定版本？" y || die "本版本只支持上述固定版本"
 
-  step "[8/14] Data storage"
+  step "[8/14] 数据存储方式"
   if [[ -z "$OPT_DATA_MODE" ]]; then
     if [[ -n "$OPT_DATA_DIR" ]]; then
       DSH_DATA_MODE="local"
     elif [[ "${DSH_ASSUME_YES:-0}" == "1" ]] || ! have_tty; then
       DSH_DATA_MODE="volume"
     else
-      printf '  1) Docker Volume (recommended)\n  2) Local directory\n'
-      case "$(prompt_value 'Choose workspace storage' '1')" in
+      printf '  1) Docker 数据卷（推荐）\n  2) 本地目录\n'
+      case "$(prompt_value '请选择 workspace 存储方式' '1')" in
         2) DSH_DATA_MODE="local" ;;
         *) DSH_DATA_MODE="volume" ;;
       esac
@@ -166,37 +166,37 @@ collect_options() {
   fi
   case "$DSH_DATA_MODE" in
     volume|local) ;;
-    *) die "invalid --data-mode: $DSH_DATA_MODE (use volume or local)" ;;
+    *) die "无效的 --data-mode：$DSH_DATA_MODE（可选 volume 或 local）" ;;
   esac
   DSH_DATA_DIR=""
   if [[ "$DSH_DATA_MODE" == "local" ]]; then
     DSH_DATA_DIR="$OPT_DATA_DIR"
     if [[ -z "$DSH_DATA_DIR" ]]; then
-      DSH_DATA_DIR="$(prompt_value 'Host workspace directory' "$DSH_BASE_DIR/data/workspace")"
+      DSH_DATA_DIR="$(prompt_value '宿主机 workspace 目录' "$DSH_BASE_DIR/data/workspace")"
     fi
-    [[ "$DSH_DATA_DIR" == /* ]] || die "workspace directory must be an absolute path"
+    [[ "$DSH_DATA_DIR" == /* ]] || die "workspace 目录必须是绝对路径"
     if [[ ! -d "$DSH_DATA_DIR" ]]; then
       mkdir -p "$DSH_DATA_DIR"
       chown 1000:1000 "$DSH_DATA_DIR"
-      ok "created workspace directory: $DSH_DATA_DIR (uid/gid 1000)"
+      ok "已创建 workspace 目录：$DSH_DATA_DIR（uid/gid 1000）"
     else
       local owner
       owner="$(stat -c '%u' "$DSH_DATA_DIR")"
       if [[ "$owner" != "1000" ]]; then
-        warn "existing workspace directory $DSH_DATA_DIR is owned by uid $owner; the container runs as node (1000)"
-        if confirm "chown $DSH_DATA_DIR to 1000:1000?" n; then
+        warn "现有 workspace 目录 $DSH_DATA_DIR 的属主是 uid $owner，容器以 node（1000）运行"
+        if confirm "是否将 $DSH_DATA_DIR 的属主改为 1000:1000？" n; then
           chown 1000:1000 "$DSH_DATA_DIR"
         else
-          warn "continuing without chown; DSH may not be able to write to the workspace"
+          warn "未修改属主，DSH 可能无法写入该 workspace"
         fi
       fi
     fi
-    ok "workspace mode: local directory ($DSH_DATA_DIR)"
+    ok "存储方式：本地目录（$DSH_DATA_DIR）"
   else
-    ok "workspace mode: Docker Volume (project-prefixed)"
+    ok "存储方式：Docker 数据卷（按项目名前缀）"
   fi
 
-  step "[9/14] Access method — Tailscale VPN (private HTTPS)"
+  step "[9/14] 访问方式 —— Tailscale VPN 私有 HTTPS"
   if [[ -z "${DSH_PUBLIC_HOST:-}" ]]; then
     detected_host="$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//')"
     if [[ -n "$OPT_PUBLIC_HOST" ]]; then
@@ -204,23 +204,23 @@ collect_options() {
     else
       DSH_PUBLIC_HOST="$detected_host"
       if [[ -z "$DSH_PUBLIC_HOST" ]]; then
-        have_tty || die "no Tailscale MagicDNS name detected; enable MagicDNS + HTTPS in Tailscale or pass --public-host"
-        DSH_PUBLIC_HOST="$(prompt_value 'Tailscale MagicDNS name (e.g. host.tailnet.ts.net)')"
+        have_tty || die "未检测到 Tailscale MagicDNS 名称；请在 Tailscale 启用 MagicDNS + HTTPS，或传入 --public-host"
+        DSH_PUBLIC_HOST="$(prompt_value 'Tailscale MagicDNS 名称（例如 host.tailnet.ts.net）')"
       fi
     fi
   fi
-  [[ -n "$DSH_PUBLIC_HOST" ]] || die "cannot determine Tailscale MagicDNS name; pass --public-host"
+  [[ -n "$DSH_PUBLIC_HOST" ]] || die "无法确定 Tailscale MagicDNS 名称，请传入 --public-host"
   if [[ "$DSH_PUBLIC_HOST" == *"://"* || "$DSH_PUBLIC_HOST" == */* || "$DSH_PUBLIC_HOST" == *:* ]]; then
-    die "public host must be a bare hostname (no scheme, path or port): $DSH_PUBLIC_HOST"
+    die "公网主机名必须是纯主机名（不要带协议、路径或端口）：$DSH_PUBLIC_HOST"
   fi
-  if [[ -z "$OPT_PUBLIC_HOST" ]] && have_tty && ! confirm "Expose via https://${DSH_PUBLIC_HOST}/ (Tailscale Serve)?" y; then
-    DSH_PUBLIC_HOST="$(prompt_value 'Tailscale MagicDNS name' "$DSH_PUBLIC_HOST")"
+  if [[ -z "$OPT_PUBLIC_HOST" ]] && have_tty && ! confirm "是否通过 https://${DSH_PUBLIC_HOST}/ 暴露（Tailscale Serve）？" y; then
+    DSH_PUBLIC_HOST="$(prompt_value 'Tailscale MagicDNS 名称' "$DSH_PUBLIC_HOST")"
   fi
-  ok "public host: https://${DSH_PUBLIC_HOST}/"
+  ok "访问地址：https://${DSH_PUBLIC_HOST}/"
 
-  step "[10/14] Gateway authentication (Caddy Basic Auth)"
+  step "[10/14] 网关认证（Caddy Basic Auth）"
   if [[ -z "$OPT_GATEWAY_USER" && "${DSH_ASSUME_YES:-0}" != "1" ]] && have_tty; then
-    DSH_GATEWAY_USERNAME="$(prompt_value 'Gateway username' "${DSH_GATEWAY_USERNAME_DEFAULT:-dsh}")"
+    DSH_GATEWAY_USERNAME="$(prompt_value '网关用户名' "${DSH_GATEWAY_USERNAME_DEFAULT:-dsh}")"
   else
     DSH_GATEWAY_USERNAME="${OPT_GATEWAY_USER:-${DSH_GATEWAY_USERNAME_DEFAULT:-dsh}}"
   fi
@@ -233,30 +233,30 @@ collect_options() {
     else
       local first second
       while true; do
-        first="$(tty_prompt_secret 'Gateway password (min 8 chars, empty to generate): ')"
+        first="$(tty_prompt_secret '网关密码（至少 8 位，留空则自动生成）：')"
         if [[ -z "$first" ]]; then
           GATEWAY_PASSWORD="$(random_password)"
           GATEWAY_PASSWORD_GENERATED=1
           break
         fi
         if [[ "${#first}" -lt 8 ]]; then
-          warn "password must be at least 8 characters"
+          warn "密码至少需要 8 位"
           continue
         fi
-        second="$(tty_prompt_secret 'Repeat gateway password: ')"
+        second="$(tty_prompt_secret '请再次输入网关密码：')"
         if [[ "$first" == "$second" ]]; then
           GATEWAY_PASSWORD="$first"
           break
         fi
-        warn "passwords did not match"
+        warn "两次输入的密码不一致"
       done
     fi
   fi
-  [[ "${#GATEWAY_PASSWORD}" -ge 8 ]] || die "gateway password must be at least 8 characters"
-  ok "gateway username: ${DSH_GATEWAY_USERNAME}"
+  [[ "${#GATEWAY_PASSWORD}" -ge 8 ]] || die "网关密码至少需要 8 位"
+  ok "网关用户名：${DSH_GATEWAY_USERNAME}"
 
   if have_tty; then
-    confirm "Start installation now?" y || die "installation cancelled"
+    confirm "现在开始安装？" y || die "已取消安装"
   fi
 }
 
@@ -301,39 +301,39 @@ write_initial_config() {
   file_env_set "$DSH_STATE_ENV" DSH_STATE "installing"
   file_env_set "$DSH_STATE_ENV" DSH_SOURCE_COMMIT "$DSH_SOURCE_COMMIT"
   file_env_set "$DSH_STATE_ENV" DSH_INSTALLED_AT ""
-  ok "initial configuration written: $DSH_COMPOSE_ENV"
+  ok "初始配置已写入：$DSH_COMPOSE_ENV"
 }
 
 print_summary() {
   printf '\n'
-  line() { printf '  %-16s %s\n' "$1" "$2"; }
-  printf '%s================ DSH Easy Deploy installed ================%s\n' "$_C_GREEN" "$_C_RESET"
-  line "URL:" "https://${DSH_PUBLIC_HOST}/"
+  line() { printf '  %-14s %s\n' "$1" "$2"; }
+  printf '%s================ DSH Easy Deploy 安装完成 ================%s\n' "$_C_GREEN" "$_C_RESET"
+  line "访问地址：" "https://${DSH_PUBLIC_HOST}/"
   if [[ -n "${INSTALL_TOKEN_URL:-}" ]]; then
-    line "Login URL:" "${INSTALL_TOKEN_URL}"
+    line "登录链接：" "${INSTALL_TOKEN_URL}"
   else
-    line "Login URL:" "https://${DSH_PUBLIC_HOST}/?token=<run: dshctl url --token>"
+    line "登录链接：" "https://${DSH_PUBLIC_HOST}/?token=<请运行: dshctl url --token>"
   fi
-  line "Gateway user:" "${DSH_GATEWAY_USERNAME}"
+  line "网关用户名：" "${DSH_GATEWAY_USERNAME}"
   if [[ "$GATEWAY_PASSWORD_GENERATED" == "1" ]]; then
-    line "Gateway pass:" "${GATEWAY_PASSWORD}   (shown once; only the bcrypt hash is stored)"
+    line "网关密码：" "${GATEWAY_PASSWORD}   （仅显示一次，只保存 bcrypt 哈希）"
   else
-    line "Gateway pass:" "(the password you entered)"
+    line "网关密码：" "（你刚才输入的密码）"
   fi
-  line "Workspace:" "$([[ "$DSH_DATA_MODE" == "local" ]] && printf '%s' "$DSH_DATA_DIR" || printf 'Docker volume %s_dsh-workspace' "$DSH_PROJECT_NAME")"
-  line "Base dir:" "$DSH_BASE_DIR"
-  line "Backups:" "$DSH_BACKUP_DIR"
+  line "工作区：" "$([[ "$DSH_DATA_MODE" == "local" ]] && printf '%s' "$DSH_DATA_DIR" || printf 'Docker 数据卷 %s_dsh-workspace' "$DSH_PROJECT_NAME")"
+  line "安装目录：" "$DSH_BASE_DIR"
+  line "备份目录：" "$DSH_BACKUP_DIR"
   printf '\n'
-  printf '  Next steps:\n'
-  printf '    1. Open the Login URL above (browser asks for the gateway credentials first).\n'
+  printf '  后续步骤：\n'
+  printf '    1. 打开上面的登录链接（浏览器会先要求输入网关用户名和密码）。\n'
   # shellcheck disable=SC2016 # backticks are literal text in this hint
-  printf '    2. If no token link was shown, run `dshctl url --token` for the DSH launch token.\n'
+  printf '    2. 如果没有显示登录链接，运行 `dshctl url --token` 获取 DSH 启动 Token。\n'
   # shellcheck disable=SC2016
-  printf '    3. Manage everything with `dshctl` (menu) or `dshctl status`.\n'
+  printf '    3. 用 `dshctl`（交互菜单）或 `dshctl status` 管理整个实例。\n'
   # shellcheck disable=SC2016
-  printf '    4. Create a local backup with `dshctl backup`, a migration package\n'
+  printf '    4. 用 `dshctl backup` 创建本地备份，用 `dshctl migrate` 创建迁移包\n'
   # shellcheck disable=SC2016
-  printf '       with `dshctl migrate`.\n\n'
+  printf '       用于迁移到新服务器。\n\n'
 }
 
 # ---------------------------------------------------------------------------
@@ -350,50 +350,50 @@ run_install() {
   trap 'exit 143' TERM
 
   if [[ -f "$DSH_COMPOSE_ENV" && "$(manifest_state 2>/dev/null || true)" == "installed" ]]; then
-    die "an installation already exists at $DSH_BASE_DIR. Use dshctl to manage it, or uninstall first."
+    die "$DSH_BASE_DIR 已存在安装实例。请用 dshctl 管理，或先卸载。"
   fi
 
   # --- Automatic environment preparation -----------------------------------
   # Detects the real environment and only fills in what is missing. Existing
   # Docker is never removed/reinstalled; no prune is ever run.
-  step "Environment check and automatic preparation"
+  step "环境检查与自动准备"
   AUTOMATIC_INSTALL_FLAG=()
   if [[ "$OPT_NO_AUTO_INSTALL" == "1" ]]; then
     AUTOMATIC_INSTALL_FLAG=(--no-auto-install)
   fi
-  bash "$SCRIPT_DIR/scripts/bootstrap.sh" deps "${AUTOMATIC_INSTALL_FLAG[@]}" || die "environment preparation failed"
+  bash "$SCRIPT_DIR/scripts/bootstrap.sh" deps "${AUTOMATIC_INSTALL_FLAG[@]}" || die "环境准备失败"
 
   # --- Steps 1-6: preflight (read-only) ------------------------------------
-  step "[1/14] System check"
+  step "[1/14] 系统检查"
   bash "$SCRIPT_DIR/scripts/preflight.sh" tools || preflight_ok=0
   bash "$SCRIPT_DIR/scripts/preflight.sh" os || preflight_ok=0
   bash "$SCRIPT_DIR/scripts/preflight.sh" arch || preflight_ok=0
-  [[ "$preflight_ok" == "1" ]] || die "system check failed"
+  [[ "$preflight_ok" == "1" ]] || die "系统检查未通过"
 
-  step "[2/14] Docker Engine check"
-  bash "$SCRIPT_DIR/scripts/preflight.sh" docker || die "Docker check failed (the installer never installs or reinstalls Docker)"
+  step "[2/14] Docker Engine 检查"
+  bash "$SCRIPT_DIR/scripts/preflight.sh" docker || die "Docker 检查未通过（安装器不会安装或重装 Docker）"
 
-  step "[3/14] Docker Compose check"
-  bash "$SCRIPT_DIR/scripts/preflight.sh" compose || die "Docker Compose V2 check failed"
+  step "[3/14] Docker Compose 检查"
+  bash "$SCRIPT_DIR/scripts/preflight.sh" compose || die "Docker Compose 检查未通过"
 
-  step "[4/14] Disk space check"
-  bash "$SCRIPT_DIR/scripts/preflight.sh" disk || die "not enough free disk space"
+  step "[4/14] 磁盘空间检查"
+  bash "$SCRIPT_DIR/scripts/preflight.sh" disk || die "磁盘可用空间不足"
 
-  step "[5/14] Network and download source check"
+  step "[5/14] 网络与下载源检查"
   if ! bash "$SCRIPT_DIR/scripts/preflight.sh" network; then
-    warn "one or more network probes failed"
-    confirm "Continue anyway (requires manual source and image archives)?" n || die "network check failed"
+    warn "部分网络探测未通过"
+    confirm "仍然继续？（需要手动准备源码包和镜像归档）" n || die "网络检查未通过"
   fi
 
-  step "[6/14] Tailscale check"
-  bash "$SCRIPT_DIR/scripts/preflight.sh" tailscale || die "Tailscale check failed (required for private HTTPS access)"
+  step "[6/14] Tailscale 检查"
+  bash "$SCRIPT_DIR/scripts/preflight.sh" tailscale || die "Tailscale 检查未通过（私有 HTTPS 访问需要 Tailscale）"
 
   # --- Steps 7-10: interactive choices -------------------------------------
   collect_options
 
   # --- Prepare install directories and manifest ----------------------------
   if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=${DSH_PROJECT_NAME}" 2>/dev/null)" ]]; then
-    die "Docker Compose project '${DSH_PROJECT_NAME}' already has containers. Choose a different --project-name or remove that project manually; this installer will not touch it."
+    die "Docker Compose 项目 '${DSH_PROJECT_NAME}' 已存在容器。请换一个 --project-name，或手动清理该项目；本安装器不会触碰它。"
   fi
 
   manifest_init "installing"
@@ -414,48 +414,48 @@ run_install() {
   export DSH_PROJECT_NAME DSH_BASE_DIR DSH_CONFIG_DIR DSH_SOURCE_DIR DSH_LOG_DIR DSH_BACKUP_DIR
 
   # --- Download pinned upstream source -------------------------------------
-  log "downloading pinned upstream source: ${DSH_SOURCE_REPO}@${DSH_SOURCE_COMMIT}"
+  log "下载固定上游源码：${DSH_SOURCE_REPO}@${DSH_SOURCE_COMMIT}"
   if [[ -n "$SOURCE_TARBALL" ]]; then
-    bash "$SCRIPT_DIR/scripts/download.sh" source --source-tarball "$SOURCE_TARBALL" || die "source download failed"
+    bash "$SCRIPT_DIR/scripts/download.sh" source --source-tarball "$SOURCE_TARBALL" || die "源码下载失败"
   else
-    bash "$SCRIPT_DIR/scripts/download.sh" source || die "source download failed"
+    bash "$SCRIPT_DIR/scripts/download.sh" source || die "源码下载失败"
   fi
   file_env_set "$DSH_STATE_ENV" DSH_SOURCE_METHOD "$(cat "$DSH_CONFIG_DIR/source-method.txt" 2>/dev/null || echo unknown)"
 
   # --- Step 11: images ------------------------------------------------------
-  step "[11/14] Pull and verify images"
+  step "[11/14] 拉取并校验镜像"
   if [[ -n "$IMAGE_ARCHIVE" ]]; then
-    bash "$SCRIPT_DIR/scripts/image-pull.sh" dsh --archive "$IMAGE_ARCHIVE" || die "DSH image setup failed"
+    bash "$SCRIPT_DIR/scripts/image-pull.sh" dsh --archive "$IMAGE_ARCHIVE" || die "DSH 镜像准备失败"
   else
-    bash "$SCRIPT_DIR/scripts/image-pull.sh" dsh || die "DSH image setup failed"
+    bash "$SCRIPT_DIR/scripts/image-pull.sh" dsh || die "DSH 镜像准备失败"
   fi
   if [[ -n "$CADDY_ARCHIVE" ]]; then
-    bash "$SCRIPT_DIR/scripts/image-pull.sh" caddy --archive "$CADDY_ARCHIVE" || die "Caddy image setup failed"
+    bash "$SCRIPT_DIR/scripts/image-pull.sh" caddy --archive "$CADDY_ARCHIVE" || die "Caddy 镜像准备失败"
   else
-    bash "$SCRIPT_DIR/scripts/image-pull.sh" caddy || die "Caddy image setup failed"
+    bash "$SCRIPT_DIR/scripts/image-pull.sh" caddy || die "Caddy 镜像准备失败"
   fi
 
   local gateway_hash
-  gateway_hash="$(bash "$SCRIPT_DIR/scripts/image-pull.sh" hash "$GATEWAY_PASSWORD")" || die "failed to hash gateway password"
-  [[ "$gateway_hash" == \$2* ]] || die "unexpected password hash output"
+  gateway_hash="$(bash "$SCRIPT_DIR/scripts/image-pull.sh" hash "$GATEWAY_PASSWORD")" || die "生成网关密码哈希失败"
+  [[ "$gateway_hash" == \$2* ]] || die "密码哈希输出异常"
   file_env_set "$DSH_COMPOSE_ENV" DSH_GATEWAY_PASSWORD_HASH "$gateway_hash"
 
   # --- Step 12: deploy ------------------------------------------------------
-  step "[12/14] Deploy DSH stack"
-  bash "$SCRIPT_DIR/scripts/deploy.sh" up || die "deployment failed"
+  step "[12/14] 部署 DSH 服务"
+  bash "$SCRIPT_DIR/scripts/deploy.sh" up || die "部署失败"
 
   # --- Step 13: healthcheck -------------------------------------------------
-  step "[13/14] Health and security verification"
-  bash "$SCRIPT_DIR/scripts/healthcheck.sh" all || die "health check failed"
+  step "[13/14] 健康与安全校验"
+  bash "$SCRIPT_DIR/scripts/healthcheck.sh" all || die "健康检查未通过"
 
   # --- Step 14: commit and install management tool --------------------------
-  step "[14/14] Install management tool"
+  step "[14/14] 安装管理工具"
   file_env_set "$DSH_STATE_ENV" DSH_STATE "installed"
   file_env_set "$DSH_STATE_ENV" DSH_INSTALLED_AT "$(now_iso)"
   manifest_set_state "installed"
   ROLLBACK_ARMED=0
   install_dshctl_symlink
-  ok "dshctl installed at /usr/local/bin/dshctl"
+  ok "已安装管理命令：/usr/local/bin/dshctl"
 
   # Try to surface the complete login URL (public URL + current DSH token)
   # so the first login is a single click after the browser Basic Auth prompt.

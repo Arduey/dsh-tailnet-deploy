@@ -33,8 +33,8 @@ assert_failure "tampered outer archive fails verify-package" \
 t_begin "missing outer checksum sidecar is allowed with warning only"
 cp "$WORK/ok.tar.gz" "$WORK/nosidecar.tar.gz"
 out="$(bash "$PROJECT_DIR/scripts/verify-migration.sh" verify-package "$WORK/nosidecar.tar.gz" 2>&1 || true)"
-assert_contains "$out" "no .sha256 sidecar" "warning emitted when sidecar missing"
-assert_contains "$out" "package verified" "inner checks still pass"
+assert_contains "$out" "没有 .sha256 校验文件" "warning emitted when sidecar missing"
+assert_contains "$out" "迁移包已校验" "inner checks still pass"
 
 t_begin "inner tampering with regenerated outer checksum is rejected"
 bundle="$WORK/src/migration"

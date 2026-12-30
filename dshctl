@@ -24,7 +24,7 @@ load_defaults
 init_paths
 
 require_installed() {
-  [[ -f "$DSH_COMPOSE_ENV" ]] || die "DSH Easy Deploy is not installed at $DSH_BASE_DIR (run install.sh first)"
+  [[ -f "$DSH_COMPOSE_ENV" ]] || die "DSH Easy Deploy 尚未在 $DSH_BASE_DIR 安装（请先运行 install.sh）"
   load_deploy_env
 }
 
@@ -44,21 +44,21 @@ print_banner() {
 # ---------------------------------------------------------------------------
 cmd_start() {
   require_installed
-  log "starting DSH stack"
+  log "启动 DSH 服务栈"
   dsh_compose up -d --no-build --remove-orphans
   bash "$APP_DIR/scripts/healthcheck.sh" wait
 }
 
 cmd_stop() {
   require_installed
-  log "stopping DSH stack (data volumes are kept)"
+  log "停止 DSH 服务栈（数据卷保留）"
   dsh_compose stop -t 30
-  ok "stopped"
+  ok "已停止"
 }
 
 cmd_restart() {
   require_installed
-  log "restarting DSH stack"
+  log "重启 DSH 服务栈"
   dsh_compose restart -t 30
   bash "$APP_DIR/scripts/healthcheck.sh" wait
 }
@@ -86,7 +86,7 @@ cmd_logs() {
       -f|--follow) follow=1; shift ;;
       --tail) tail="${2:?missing value}"; shift 2 ;;
       --tail=*) tail="${1#*=}"; shift ;;
-      *) die "unknown argument for logs: $1" ;;
+      *) die "logs 的未知参数：$1" ;;
     esac
   done
   require_installed
@@ -110,7 +110,7 @@ cmd_url() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --token) show_token=1; shift ;;
-      *) die "unknown argument for url: $1" ;;
+      *) die "url 的未知参数：$1" ;;
     esac
   done
   require_installed
@@ -120,7 +120,7 @@ cmd_url() {
     if [[ -n "$token" ]]; then
       printf 'https://%s/?token=%s\n' "$DSH_PUBLIC_HOST" "$token"
     else
-      warn "could not find a DSH launch token in the container logs"
+      warn "未能在容器日志中找到 DSH 启动 Token"
       printf 'https://%s/\n' "$DSH_PUBLIC_HOST"
       printf 'Find it manually with: dshctl logs | grep -i token\n' >&2
       return 1
@@ -147,7 +147,7 @@ cmd_migrate() {
 
 cmd_restore() {
   if [[ $# -lt 1 ]]; then
-    die "usage: dshctl restore <package>"
+    die "用法：dshctl restore <package>"
   fi
   bash "$APP_DIR/scripts/restore.sh" restore --package "$1"
 }
@@ -155,7 +155,7 @@ cmd_restore() {
 cmd_verify() {
   if [[ "${1:-}" == "package" ]]; then
     shift
-    [[ -n "${1:-}" ]] || die "usage: dshctl verify package <package>"
+    [[ -n "${1:-}" ]] || die "用法：dshctl verify package <package>"
     bash "$APP_DIR/scripts/verify-migration.sh" verify-package "$1"
   else
     require_installed
@@ -177,28 +177,28 @@ cmd_update() {
       --dsh-version=*) new_dsh_version="${1#*=}"; shift ;;
       --repository) repo="${2:?missing value}"; shift 2 ;;
       --repository=*) repo="${1#*=}"; shift ;;
-      *) die "unknown argument for update: $1" ;;
+      *) die "update 的未知参数：$1" ;;
     esac
   done
   [[ -n "$new_image_version" && -n "$new_dsh_version" ]] || \
-    die "usage: dshctl update --dsh-version <ver> --image-version <rev> [--repository <repo>]"
+    die "用法：dshctl update --dsh-version <ver> --image-version <rev> [--repository <repo>]"
   repo="${repo:-$DSH_IMAGE_REPOSITORY}"
   ref="${repo}:${new_image_version}"
 
-  step "Pulling and verifying $ref"
-  docker pull "$ref" || die "pull failed: $ref"
+  step "拉取并校验 $ref"
+  docker pull "$ref" || die "拉取失败：$ref"
   arch="$(docker image inspect --format '{{.Architecture}}' "$ref" 2>/dev/null || true)"
-  [[ "$arch" == "amd64" ]] || die "image $ref architecture is '${arch:-missing}', expected amd64"
+  [[ "$arch" == "amd64" ]] || die "$ref 的架构为 '${arch:-缺失}'，期望 amd64"
   label="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$ref" 2>/dev/null || true)"
-  [[ "$label" == "$new_image_version" ]] || die "image label mismatch: label='${label}', expected '${new_image_version}'"
+  [[ "$label" == "$new_image_version" ]] || die "镜像 label 不匹配：label='${label}'，期望 '${new_image_version}'"
   npm_label="$(docker image inspect --format '{{index .Config.Labels "io.github.runzhliu.deepseek-harness.upstream.npm"}}' "$ref" 2>/dev/null || true)"
   if [[ -n "$npm_label" && "$npm_label" != *"@deepseek-ai/dsh@${new_dsh_version}"* ]]; then
-    die "image DSH version label mismatch: ${npm_label} does not contain @deepseek-ai/dsh@${new_dsh_version}"
+    die "镜像 DSH 版本 label 不匹配：${npm_label} 不包含 @deepseek-ai/dsh@${new_dsh_version}"
   fi
-  ok "image verified: $ref"
+  ok "镜像已校验：$ref"
 
-  step "Creating a safety backup before upgrade"
-  DSH_ASSUME_YES=1 bash "$APP_DIR/scripts/backup.sh" create-backup || die "pre-upgrade backup failed; aborting upgrade"
+  step "升级前创建安全备份"
+  DSH_ASSUME_YES=1 bash "$APP_DIR/scripts/backup.sh" create-backup || die "升级前备份失败，已中止升级"
 
   local old_repo="$DSH_IMAGE_REPOSITORY" old_image_version="$DSH_IMAGE_VERSION" old_dsh_version="$DSH_VERSION"
   local old_digest
@@ -220,18 +220,18 @@ cmd_update() {
   load_deploy_env
   if bash "$APP_DIR/scripts/deploy.sh" up && bash "$APP_DIR/scripts/healthcheck.sh" all; then
     file_env_set "$DSH_STATE_ENV" DSH_STATE "installed"
-    ok "upgraded to image ${new_image_version} (DSH ${new_dsh_version}). Roll back with: dshctl rollback"
+    ok "已升级到镜像 ${new_image_version}（DSH ${new_dsh_version}）。回滚命令：dshctl rollback"
     return 0
   fi
-  warn "upgrade health check failed; rolling back to ${old_repo}:${old_image_version}"
+  warn "升级后健康检查失败，正在回滚到 ${old_repo}:${old_image_version}"
   file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_REPOSITORY "$old_repo"
   file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_VERSION "$old_image_version"
   file_env_set "$DSH_COMPOSE_ENV" DSH_VERSION "$old_dsh_version"
   file_env_set "$DSH_STATE_ENV" DSH_IMAGE_DIGEST_RESOLVED "$old_digest"
   load_deploy_env
-  bash "$APP_DIR/scripts/deploy.sh" up || warn "rollback deploy failed; run 'dshctl doctor'"
+  bash "$APP_DIR/scripts/deploy.sh" up || warn "回滚部署失败；请运行 'dshctl doctor'"
   file_env_set "$DSH_STATE_ENV" DSH_STATE "installed"
-  die "upgrade failed and was rolled back to ${old_image_version}"
+  die "升级失败，已回滚到 ${old_image_version}"
 }
 
 cmd_rollback() {
@@ -241,27 +241,27 @@ cmd_rollback() {
   prev_image="$(file_env_get "$DSH_STATE_ENV" DSH_PREV_IMAGE_VERSION)"
   prev_dsh="$(file_env_get "$DSH_STATE_ENV" DSH_PREV_DSH_VERSION)"
   if [[ -z "$prev_image" || -z "$prev_dsh" ]]; then
-    die "no previous version recorded in $DSH_STATE_ENV; nothing to roll back to"
+    die "$DSH_STATE_ENV 中没有记录上一版本，无可回滚"
   fi
   [[ -n "$prev_repo" ]] || prev_repo="$cur_repo"
   if ! docker image inspect "${prev_repo}:${prev_image}" >/dev/null 2>&1; then
-    warn "previous image not present locally; pulling ${prev_repo}:${prev_image}"
-    docker pull "${prev_repo}:${prev_image}" || die "previous image unavailable: ${prev_repo}:${prev_image}"
+    warn "本地没有上一版本镜像，正在拉取 ${prev_repo}:${prev_image}"
+    docker pull "${prev_repo}:${prev_image}" || die "无法获取上一版本镜像：${prev_repo}:${prev_image}"
   fi
 
   file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_REPOSITORY "$prev_repo"
   file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_VERSION "$prev_image"
   file_env_set "$DSH_COMPOSE_ENV" DSH_VERSION "$prev_dsh"
   load_deploy_env
-  bash "$APP_DIR/scripts/deploy.sh" up || die "rollback deploy failed"
-  bash "$APP_DIR/scripts/healthcheck.sh" all || die "rollback health check failed"
+  bash "$APP_DIR/scripts/deploy.sh" up || die "回滚部署失败"
+  bash "$APP_DIR/scripts/healthcheck.sh" all || die "回滚后健康检查失败"
 
   # Keep the version we just left as the new rollback target.
   file_env_set "$DSH_STATE_ENV" DSH_PREV_IMAGE_REPOSITORY "$cur_repo"
   file_env_set "$DSH_STATE_ENV" DSH_PREV_IMAGE_VERSION "$cur_image"
   file_env_set "$DSH_STATE_ENV" DSH_PREV_DSH_VERSION "$cur_dsh"
   file_env_set "$DSH_STATE_ENV" DSH_STATE "installed"
-  ok "rolled back to ${prev_repo}:${prev_image} (DSH ${prev_dsh})"
+  ok "已回滚到 ${prev_repo}:${prev_image}（DSH ${prev_dsh}）"
 }
 
 # ---------------------------------------------------------------------------
@@ -269,7 +269,7 @@ cmd_rollback() {
 # ---------------------------------------------------------------------------
 cmd_doctor() {
   local rc=0
-  step "Preflight"
+  step "预检"
   bash "$APP_DIR/scripts/preflight.sh" tools || rc=1
   bash "$APP_DIR/scripts/preflight.sh" os || rc=1
   bash "$APP_DIR/scripts/preflight.sh" arch || rc=1
@@ -279,19 +279,19 @@ cmd_doctor() {
   bash "$APP_DIR/scripts/preflight.sh" tailscale || rc=1
 
   if [[ -f "$DSH_COMPOSE_ENV" ]]; then
-    step "Instance"
+    step "实例状态"
     load_deploy_env
     echo "manifest state: $(manifest_state 2>/dev/null || echo unknown)"
     if dsh_compose config -q; then
-      ok "compose config valid"
+      ok "Compose 配置有效"
     else
-      err "compose config invalid"
+      err "Compose 配置无效"
       rc=1
     fi
     dsh_compose ps || true
     bash "$APP_DIR/scripts/healthcheck.sh" verify || rc=1
   else
-    warn "not installed at $DSH_BASE_DIR"
+    warn "$DSH_BASE_DIR 处尚未安装"
   fi
   step "Tailscale Serve"
   if have_cmd tailscale; then
@@ -349,7 +349,7 @@ EOF
       14) cmd_uninstall || true ;;
       15) cmd_url --token || true ;;
       0|q|quit) break ;;
-      *) warn "invalid choice" ;;
+      *) warn "无效选择" ;;
     esac
   done
 }

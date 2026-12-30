@@ -40,11 +40,11 @@ remove_created_containers() {
     if docker inspect "$name" >/dev/null 2>&1; then
       label="$(docker inspect --format "{{index .Config.Labels \"$DSH_MANAGED_LABEL\"}}" "$name" 2>/dev/null | tr -d '\r' || true)"
       if [[ "$label" != "$DSH_MANAGED_VALUE" ]]; then
-        warn "container $name lacks managed label; refusing to delete"
+        warn "容器 $name 缺少 managed 标签，拒绝删除"
         continue
       fi
-      log "removing container: $name"
-      if [[ "$DRY_RUN" == "1" ]]; then run echo "docker rm -f $name"; else docker rm -f "$name" >/dev/null || warn "failed to remove $name"; fi
+      log "移除容器：$name"
+      if [[ "$DRY_RUN" == "1" ]]; then run echo "docker rm -f $name"; else docker rm -f "$name" >/dev/null || warn "移除失败：$name"; fi
     fi
   done < <(manifest_list_resources containers)
 }
@@ -57,11 +57,11 @@ remove_created_networks() {
     if docker network inspect "$name" >/dev/null 2>&1; then
       project_label="$(docker network inspect --format '{{index .Labels "com.docker.compose.project"}}' "$name" 2>/dev/null | tr -d '\r' || true)"
       if [[ "$project_label" != "${DSH_PROJECT_NAME:-dsh}" ]]; then
-        warn "network $name does not belong to compose project ${DSH_PROJECT_NAME:-dsh}; refusing to delete"
+        warn "网络 $name 不属于 Compose 项目 ${DSH_PROJECT_NAME:-dsh}，拒绝删除"
         continue
       fi
-      log "removing network: $name"
-      if [[ "$DRY_RUN" == "1" ]]; then run echo "docker network rm $name"; else docker network rm "$name" >/dev/null || warn "failed to remove network $name (it may still have endpoints)"; fi
+      log "移除网络：$name"
+      if [[ "$DRY_RUN" == "1" ]]; then run echo "docker network rm $name"; else docker network rm "$name" >/dev/null || warn "移除网络 $name 失败（可能仍有端点）"; fi
     fi
   done < <(manifest_list_resources networks)
 }
@@ -76,15 +76,15 @@ remove_created_volumes() {
       continue
     fi
     if ! volume_has_managed_label "$name"; then
-      warn "volume $name lacks managed label; refusing to delete"
+      warn "数据卷 $name 缺少 managed 标签，拒绝删除"
       continue
     fi
     if [[ "$mode" == "empty-only" ]] && ! volume_is_empty "$name"; then
-      warn "volume $name is not empty; keeping it (inspect with: docker volume inspect $name)"
+      warn "数据卷 $name 非空，保留（可用 docker volume inspect $name 查看）"
       continue
     fi
-    log "removing volume: $name"
-    if [[ "$DRY_RUN" == "1" ]]; then run echo "docker volume rm $name"; else docker volume rm "$name" >/dev/null || warn "failed to remove volume $name"; fi
+    log "移除数据卷：$name"
+    if [[ "$DRY_RUN" == "1" ]]; then run echo "docker volume rm $name"; else docker volume rm "$name" >/dev/null || warn "移除数据卷 $name 失败"; fi
   done < <(manifest_list_resources volumes)
 }
 
@@ -107,28 +107,28 @@ remove_created_paths() {
     abs="$(canonical_path "$path")"
     # Safety: never delete anything outside the install base directory.
     if [[ "$abs" != "$base_abs"/* ]]; then
-      warn "refusing to remove path outside ${base_abs}: $path"
+      warn "拒绝删除 ${base_abs} 之外的路径：$path"
       continue
     fi
     if [[ "$abs" == "$base_abs/logs"* || "$abs" == "$base_abs/backups"* ]]; then
       continue
     fi
     if [[ -e "$abs" ]]; then
-      log "removing installer-created path: $abs"
+      log "移除安装器创建的路径：$abs"
       run rm -rf -- "$abs"
     fi
   done < <(jq -r '(.created.paths // [])[]' "$DSH_MANIFEST" 2>/dev/null | tr -d '\r' || true)
 }
 
 rollback_install() {
-  [[ -f "$DSH_MANIFEST" ]] || { log "no manifest; nothing to roll back"; return 0; }
+  [[ -f "$DSH_MANIFEST" ]] || { log "没有 manifest，无需回滚"; return 0; }
   local state
   state="$(manifest_state)"
   if [[ "$state" == "installed" ]]; then
-    warn "manifest state is 'installed'; refusing automatic rollback (use dshctl/uninstall.sh instead)"
+    warn "manifest 状态为 'installed'，拒绝自动回滚（请使用 dshctl/uninstall.sh）"
     return 1
   fi
-  step "Rolling back failed installation (project ${DSH_PROJECT_NAME:-dsh})"
+  step "回滚失败的安装（项目：${DSH_PROJECT_NAME:-dsh}）"
   remove_created_containers
   remove_created_networks
   remove_created_volumes "empty-only"
@@ -136,7 +136,7 @@ rollback_install() {
   if [[ "$DRY_RUN" != "1" ]]; then
     manifest_set_state "failed" || true
   fi
-  ok "rollback complete; logs are kept under $DSH_LOG_DIR"
+  ok "回滚完成；日志保留在 $DSH_LOG_DIR"
 }
 
 # Remove containers/network belonging to our compose project even if the
@@ -147,11 +147,11 @@ remove_project_containers() {
     [[ -n "$id" ]] || continue
     label="$(docker inspect --format "{{index .Config.Labels \"$DSH_MANAGED_LABEL\"}}" "$id" 2>/dev/null | tr -d '\r' || true)"
     if [[ "$label" != "$DSH_MANAGED_VALUE" ]]; then
-      warn "container $name in project ${DSH_PROJECT_NAME} lacks managed label; leaving it"
+      warn "项目 ${DSH_PROJECT_NAME} 中的容器 $name 缺少 managed 标签，保留不动"
       continue
     fi
-    log "removing container: $name"
-    if [[ "$DRY_RUN" == "1" ]]; then echo "[dry-run] docker rm -f $name"; else docker rm -f "$id" >/dev/null || warn "failed to remove $name"; fi
+    log "移除容器：$name"
+    if [[ "$DRY_RUN" == "1" ]]; then echo "[dry-run] docker rm -f $name"; else docker rm -f "$id" >/dev/null || warn "移除失败：$name"; fi
   done < <(docker ps -a --filter "label=com.docker.compose.project=${DSH_PROJECT_NAME}" --format '{{.ID}} {{.Names}}' 2>/dev/null || true)
 }
 
@@ -159,49 +159,49 @@ remove_project_networks() {
   local id name
   while read -r id name; do
     [[ -n "$id" ]] || continue
-    log "removing network: $name"
-    if [[ "$DRY_RUN" == "1" ]]; then echo "[dry-run] docker network rm $name"; else docker network rm "$id" >/dev/null || warn "failed to remove network $name"; fi
+    log "移除网络：$name"
+    if [[ "$DRY_RUN" == "1" ]]; then echo "[dry-run] docker network rm $name"; else docker network rm "$id" >/dev/null || warn "移除网络 $name 失败"; fi
   done < <(docker network ls --filter "label=com.docker.compose.project=${DSH_PROJECT_NAME}" --format '{{.ID}} {{.Name}}' 2>/dev/null || true)
 }
 
 remove_service_resources() {
-  step "Removing DSH service containers and network (project ${DSH_PROJECT_NAME:-dsh})"
+  step "移除 DSH 服务容器和网络（项目：${DSH_PROJECT_NAME:-dsh}）"
   remove_project_containers
   remove_created_containers
   remove_project_networks
   remove_created_networks
   if have_cmd tailscale && [[ -f "$DSH_COMPOSE_ENV" ]]; then
     # shellcheck disable=SC1090
-    ( set -a; source "$DSH_COMPOSE_ENV"; set +a; "$SCRIPT_DIR/deploy.sh" remove-tailscale-serve ) || warn "could not remove Tailscale Serve mapping automatically"
+    ( set -a; source "$DSH_COMPOSE_ENV"; set +a; "$SCRIPT_DIR/deploy.sh" remove-tailscale-serve ) || warn "未能自动移除 Tailscale Serve 映射"
   fi
   if [[ -f "$DSH_MANIFEST" && "$DRY_RUN" != "1" ]]; then
     manifest_set_state "uninstalled" || true
   fi
-  ok "service resources removed; data volumes and backups were kept"
+  ok "服务资源已移除；数据卷和备份已保留"
 }
 
 purge_all() {
   local project="${DSH_PROJECT_NAME:-dsh}"
   if [[ "$FORCE" != "1" ]]; then
     if ! have_tty; then
-      die "purge requires interactive confirmation or --force"
+      die "purge 需要交互确认或 --force"
     fi
-    printf 'This permanently deletes DSH containers, network, data volumes and %s.\n' "$DSH_BASE_DIR"
+    printf '这将永久删除 DSH 容器、网络、数据卷以及 %s。\n' "$DSH_BASE_DIR"
     local answer
-    answer="$(tty_prompt "Type the project name (${project}) to confirm: ")"
-    [[ "$answer" == "$project" ]] || die "confirmation did not match; nothing deleted"
+    answer="$(tty_prompt "请输入项目名（${project}）以确认：")"
+    [[ "$answer" == "$project" ]] || die "确认不匹配，未删除任何内容"
   fi
   remove_service_resources
-  step "Removing DSH data volumes (manifest-recorded, managed label required)"
+  step "移除 DSH 数据卷（仅 manifest 记录且带 managed 标签）"
   remove_created_volumes "all"
-  step "Removing DSH configuration and backups"
+  step "移除 DSH 配置和备份"
   if [[ "$DRY_RUN" != "1" ]]; then
     rm -f -- /usr/local/bin/dshctl 2>/dev/null || true
     rm -rf -- "$DSH_BASE_DIR"
   else
     echo "[dry-run] rm -rf $DSH_BASE_DIR"
   fi
-  ok "purge complete"
+  ok "彻底删除完成"
 }
 
 usage() {
@@ -222,7 +222,7 @@ main() {
     case "$1" in
       --dry-run) DRY_RUN=1; shift ;;
       --force) FORCE=1; shift ;;
-      *) die "unknown argument: $1" ;;
+      *) die "未知参数：$1" ;;
     esac
   done
   case "$cmd" in

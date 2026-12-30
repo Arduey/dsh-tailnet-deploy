@@ -30,16 +30,16 @@ quiesce_begin() {
   cid="$(compose_container_id deepseek-harness || true)"
   if [[ -n "$cid" ]] && [[ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)" == "true" ]]; then
     BACKUP_WAS_RUNNING=1
-    log "stopping DSH stack to quiesce writers for a consistent snapshot"
-    dsh_compose stop -t 60 >/dev/null || warn "docker compose stop returned non-zero"
+    log "停止 DSH 服务以静止写入，获取一致快照"
+    dsh_compose stop -t 60 >/dev/null || warn "docker compose stop 返回非零"
   fi
 }
 
 quiesce_end() {
   if [[ "$BACKUP_WAS_RUNNING" == "1" ]]; then
-    log "restarting DSH stack"
+    log "重新启动 DSH 服务"
     if ! dsh_compose up -d --no-build >/dev/null; then
-      warn "failed to restart the DSH stack automatically; run 'dshctl start'"
+      warn "自动重启 DSH 服务失败；请运行 'dshctl start'"
     fi
   fi
 }
@@ -53,7 +53,7 @@ write_checksums() {
     | LC_ALL=C sort -z \
     | xargs -0 -r sha256sum > checksums.sha256
   cd "$old_pwd"
-  ok "checksums written: $dest/checksums.sha256"
+  ok "校验清单已写入：$dest/checksums.sha256"
 }
 
 build_manifest_json() {
@@ -120,14 +120,14 @@ build_manifest_json() {
 # start services; callers handle quiescing.
 build_bundle() {
   local dest="$1" kind="${2:-backup}"
-  [[ -f "$DSH_COMPOSE_ENV" ]] || die "not installed: missing $DSH_COMPOSE_ENV"
+  [[ -f "$DSH_COMPOSE_ENV" ]] || die "尚未安装：缺少 $DSH_COMPOSE_ENV"
   load_deploy_env
   mkdir -p "$dest/volumes"
 
   cp -f "$DSH_SOURCE_DIR/compose.yaml" "$dest/compose.yaml" \
-    || die "missing upstream compose.yaml at $DSH_SOURCE_DIR/compose.yaml"
+    || die "缺少上游 compose.yaml：$DSH_SOURCE_DIR/compose.yaml"
   cp -f "$DSH_APP_DIR/templates/compose/compose.vpn.yaml" "$dest/compose.vpn.yaml"
-  cp -f "$DSH_CADDYFILE" "$dest/Caddyfile" || die "missing Caddyfile at $DSH_CADDYFILE"
+  cp -f "$DSH_CADDYFILE" "$dest/Caddyfile" || die "缺少 Caddyfile：$DSH_CADDYFILE"
   cp -f "$DSH_COMPOSE_ENV" "$dest/compose.env"
   cp -f "$DSH_STATE_ENV" "$dest/state.env"
   if [[ -f "$DSH_CONFIG_DIR/source-commit.txt" ]]; then
@@ -145,13 +145,13 @@ build_bundle() {
     docker volume inspect "$name" >/dev/null 2>&1 || continue
     safe_key="$(printf '%s' "$key" | tr -c 'A-Za-z0-9_.-' '_')"
     file="vol_${safe_key}.tar.gz"
-    log "archiving volume ${name} (key: ${key})"
+    log "归档数据卷 ${name}（key：${key}）"
     archive_volume "$name" "$dest/volumes/$file"
     printf '%s\t%s\t%s\n' "$key" "$name" "$file" >> "$dest/.volume-map.tsv"
   done < <(compose_volume_pairs)
 
   if [[ "${DSH_DATA_MODE:-volume}" == "local" && -n "${DSH_DATA_DIR:-}" && -d "$DSH_DATA_DIR" ]]; then
-    log "archiving local workspace directory: $DSH_DATA_DIR"
+    log "归档本地 workspace 目录：$DSH_DATA_DIR"
     tar -C "$DSH_DATA_DIR" --numeric-owner -czf "$dest/volumes/workspace-local.tar.gz" .
   fi
 
@@ -168,8 +168,8 @@ package_bundle() {
   local dir base
   dir="$(dirname "$outfile")"; base="$(basename "$outfile")"
   ( cd "$dir" && sha256sum "$base" > "${base}.sha256" )
-  ok "package created: $outfile"
-  ok "checksum: ${outfile}.sha256"
+  ok "备份包已创建：$outfile"
+  ok "校验文件：${outfile}.sha256"
 }
 
 create_backup() {
@@ -180,7 +180,7 @@ create_backup() {
   local avail
   avail="$(df -Pm "$outdir" | awk 'NR==2 {print $4}')"
   if [[ -n "$avail" && "$avail" -lt "$need_mb" ]]; then
-    warn "low disk space for backup destination $outdir: ${avail} MiB free"
+    warn "备份目标目录 $outdir 磁盘空间不足：剩余 ${avail} MiB"
   fi
   outfile="$outdir/dsh-backup-$(timestamp).tar.gz"
   staging="$(mktemp -d)"
@@ -193,7 +193,7 @@ create_backup() {
   fi
   quiesce_end
   rm -rf "$staging"
-  [[ "$rc" -eq 0 ]] || die "backup failed"
+  [[ "$rc" -eq 0 ]] || die "备份失败"
 }
 
 usage() {
@@ -213,17 +213,17 @@ main() {
         case "$1" in
           --output-dir) OUTPUT_DIR="${2:?missing value}"; shift 2 ;;
           --output-dir=*) OUTPUT_DIR="${1#*=}"; shift ;;
-          *) die "unknown argument: $1" ;;
+          *) die "未知参数：$1" ;;
         esac
       done
       create_backup
       ;;
     build-bundle)
-      [[ $# -ge 1 ]] || die "usage: backup.sh build-bundle <dest-dir> [backup|migration]"
+      [[ $# -ge 1 ]] || die "用法：backup.sh build-bundle <dest-dir> [backup|migration]"
       build_bundle "$1" "${2:-backup}"
       ;;
     write-checksums)
-      [[ $# -eq 1 ]] || die "usage: backup.sh write-checksums <dir>"
+      [[ $# -eq 1 ]] || die "用法：backup.sh write-checksums <dir>"
       write_checksums "$1"
       ;;
     -h|--help|help|"") usage ;;

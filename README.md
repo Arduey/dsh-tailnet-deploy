@@ -296,7 +296,8 @@ for f in install.sh uninstall.sh dshctl scripts/*.sh tests/*.sh; do bash -n "$f"
 
 # unit tests (no Docker daemon needed; tests requiring jq skip when missing)
 for t in tests/test-download.sh tests/test-bootstrap.sh tests/test-cleanup.sh \
-         tests/test-backup.sh tests/test-restore.sh tests/test-installer.sh; do
+         tests/test-backup.sh tests/test-restore.sh tests/test-installer.sh \
+         tests/test-interactive.sh; do
   bash "$t"
 done
 

@@ -46,11 +46,11 @@ parse_args() {
       --tag=*) TAG="${1#*=}"; shift ;;
       --yes|-y) YES=1; shift ;;
       -h|--help|help) usage; exit 0 ;;
-      *) usage >&2; die "unknown argument: $1" ;;
+      *) usage >&2; die "未知参数：$1" ;;
     esac
   done
-  [[ -n "$REPO" ]] || die "--repo owner/name is required"
-  [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo must look like owner/name (got: $REPO)"
+  [[ -n "$REPO" ]] || die "必须提供 --repo owner/name"
+  [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--repo 格式必须为 owner/name（实际：$REPO）"
 }
 
 main() {
@@ -60,19 +60,19 @@ main() {
   need_cmd git
   need_cmd gh
   if ! gh auth status >/dev/null 2>&1; then
-    die "gh is not logged in. Run 'gh auth login' first, then re-run publish.sh"
+    die "gh 尚未登录。请先执行 'gh auth login' 后重新运行 publish.sh"
   fi
 
   cd "$PROJECT_DIR"
   if [[ ! -d .git ]]; then
-    log "initialising git repository"
+    log "初始化 git 仓库"
     git init -q -b "$branch"
   fi
 
   # Bake the repository into the source tree so a plain `git clone` install
   # also has working release-based fallbacks.
   if grep -rqsE 'OWNER/dsh-tailnet-deploy|Arduey/dsh-tailnet-deploy' config/defaults.env README.md README.zh-CN.md; then
-    log "replacing repository reference with ${REPO} in config and READMEs"
+    log "将配置与 README 中的仓库引用替换为 ${REPO}"
     sed -i "s|OWNER/dsh-tailnet-deploy|${REPO}|g; s|Arduey/dsh-tailnet-deploy|${REPO}|g" \
       config/defaults.env README.md README.zh-CN.md
   fi
@@ -80,49 +80,49 @@ main() {
   git add -A
   if ! git diff --cached --quiet; then
     if git rev-parse --verify HEAD >/dev/null 2>&1; then
-      if [[ "$YES" == "1" ]] || confirm "Commit project changes before publishing?" y; then
+      if [[ "$YES" == "1" ]] || confirm "发布前是否提交项目改动？" y; then
         git commit -q -m "Prepare release${TAG:+ $TAG}"
-        ok "committed project changes"
+        ok "已提交项目改动"
       fi
     else
       git commit -q -m "Initial commit: dsh-tailnet-deploy${TAG:+ $TAG}"
-      ok "created initial commit"
+      ok "已创建初始提交"
     fi
   else
-    log "working tree is clean"
+    log "工作区干净"
   fi
 
   if gh repo view "$REPO" >/dev/null 2>&1; then
-    log "GitHub repository already exists: $REPO"
+    log "GitHub 仓库已存在：$REPO"
     if ! git remote get-url origin >/dev/null 2>&1; then
       git remote add origin "https://github.com/${REPO}.git"
     fi
-    if [[ "$YES" == "1" ]] || confirm "Push branch '${branch}' to https://github.com/${REPO}?" y; then
+    if [[ "$YES" == "1" ]] || confirm "是否推送分支 '${branch}' 到 https://github.com/${REPO}？" y; then
       git push -u origin "$branch"
     fi
   else
-    if [[ "$YES" == "1" ]] || confirm "Create public GitHub repository ${REPO} and push '${branch}'?" y; then
+    if [[ "$YES" == "1" ]] || confirm "是否创建公开 GitHub 仓库 ${REPO} 并推送 '${branch}'？" y; then
       gh repo create "$REPO" --public --source . --remote origin --push
-      ok "repository created: https://github.com/${REPO}"
+      ok "仓库已创建：https://github.com/${REPO}"
     else
-      die "publish cancelled"
+      die "已取消发布"
     fi
   fi
 
   if [[ -n "$TAG" ]]; then
     if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null 2>&1; then
-      log "tag ${TAG} already exists locally; pushing it"
+      log "本地已存在 tag ${TAG}，正在推送"
     else
       git tag -a "$TAG" -m "dsh-tailnet-deploy ${TAG}"
     fi
     git push origin "$TAG"
-    ok "tag ${TAG} pushed — GitHub Actions release workflow will build the assets"
+    ok "tag ${TAG} 已推送 —— GitHub Actions 发布工作流将构建资产"
   else
-    warn "no --tag given; the release workflow (and one-line installer asset) is only triggered by a v* tag"
+    warn "未提供 --tag；发布工作流（以及一键安装器资产）只有推送 v* tag 才会触发"
   fi
 
-  printf '\nNext steps:\n'
-  printf '  1. Watch the Release workflow: https://github.com/%s/actions\n' "$REPO"
+  printf '\n后续步骤：\n'
+  printf '  1. 查看 Release 工作流：https://github.com/%s/actions\n' "$REPO"
   printf '  2. One-line install once the release is published:\n'
   printf '     curl -fsSL https://github.com/%s/releases/latest/download/dsh-tailnet-deploy-installer.sh | sudo bash\n' "$REPO"
   printf '  3. GitHub topics: deepseek dsh docker docker-compose debian tailscale self-hosted backup migration caddy\n\n'

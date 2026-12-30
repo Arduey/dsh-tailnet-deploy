@@ -24,29 +24,29 @@ SOURCE_TARBALL="${DSH_SOURCE_TARBALL:-}"
 validate_upstream_source() {
   local dir="$1" drift=0
   if [[ ! -f "$dir/compose.yaml" ]]; then
-    err "upstream source at $dir has no compose.yaml"
+    err "上游源码目录 $dir 缺少 compose.yaml"
     return 1
   fi
-  grep -q 'dsh-home:/home/node/.dsh' "$dir/compose.yaml" || { err "compose.yaml: missing dsh-home mount"; drift=1; }
+  grep -q 'dsh-home:/home/node/.dsh' "$dir/compose.yaml" || { err "compose.yaml：缺少 dsh-home 挂载"; drift=1; }
   # shellcheck disable=SC2016 # literal compose template text
-  grep -q '127.0.0.1:${DSH_PORT:-3080}:3080' "$dir/compose.yaml" || { err "compose.yaml: web port is not loopback-bound"; drift=1; }
+  grep -q '127.0.0.1:${DSH_PORT:-3080}:3080' "$dir/compose.yaml" || { err "compose.yaml：Web 端口未绑定回环地址"; drift=1; }
   # shellcheck disable=SC2016
-  grep -q '127.0.0.1:${DSH_DESKTOP_PORT:-6080}:6080' "$dir/compose.yaml" || { err "compose.yaml: noVNC port is not loopback-bound"; drift=1; }
-  grep -q 'read_only: true' "$dir/compose.yaml" || { err "compose.yaml: missing read_only rootfs hardening"; drift=1; }
+  grep -q '127.0.0.1:${DSH_DESKTOP_PORT:-6080}:6080' "$dir/compose.yaml" || { err "compose.yaml：noVNC 端口未绑定回环地址"; drift=1; }
+  grep -q 'read_only: true' "$dir/compose.yaml" || { err "compose.yaml：缺少 read_only 根文件系统加固"; drift=1; }
   if [[ "$drift" -eq 0 ]]; then
     return 0
   fi
   if [[ "${DSH_ALLOW_SOURCE_DRIFT:-0}" == "1" ]]; then
-    warn "upstream source failed invariant checks, continuing because DSH_ALLOW_SOURCE_DRIFT=1"
+    warn "上游源码未通过不变量检查，因 DSH_ALLOW_SOURCE_DRIFT=1 继续"
     return 0
   fi
-  err "upstream source failed invariant checks for commit ${DSH_SOURCE_COMMIT}; refusing to deploy unreviewed configuration"
+  err "固定 commit ${DSH_SOURCE_COMMIT} 的上游源码未通过不变量检查，拒绝部署未审查配置"
   return 1
 }
 
 extract_tarball() {
   local archive="$1" dest="$2" top
-  tar -tzf "$archive" >/dev/null 2>&1 || { err "not a valid gzip tar archive: $archive"; return 1; }
+  tar -tzf "$archive" >/dev/null 2>&1 || { err "不是有效的 gzip tar 归档：$archive"; return 1; }
   mkdir -p "$dest"
   top="$(tar -tzf "$archive" | head -n1 | cut -d/ -f1)"
   if [[ -n "$top" && "$top" != "." && "$top" != ".." ]]; then
@@ -58,7 +58,7 @@ extract_tarball() {
 
 fetch_source_git() {
   local dest="$1" tmp
-  have_cmd git || { err "git not installed"; return 1; }
+  have_cmd git || { err "未安装 git"; return 1; }
   tmp="$(mktemp -d)"
   if (
     export GIT_TERMINAL_PROMPT=0
@@ -109,8 +109,8 @@ fetch_source_manual() {
     fi
   fi
   [[ -n "$path" ]] || return 1
-  [[ -f "$path" ]] || { err "manual source archive not found: $path"; return 1; }
-  log "extracting manual source archive: $path"
+  [[ -f "$path" ]] || { err "找不到手动源码包：$path"; return 1; }
+  log "解压手动源码包：$path"
   extract_tarball "$path" "$dest"
 }
 
@@ -120,10 +120,10 @@ fetch_source() {
   tmp="$(mktemp -d)"
 
   if [[ -n "$SOURCE_TARBALL" ]]; then
-    log "using explicitly provided source archive: $SOURCE_TARBALL"
+    log "使用显式提供的源码包：$SOURCE_TARBALL"
     if ! fetch_source_manual "$tmp"; then
       rm -rf "$tmp"
-      err "the explicitly provided source archive is invalid; not falling back to network downloads"
+      err "显式提供的源码包无效，不会回退到网络下载"
       return 1
     fi
     method="manual"
@@ -142,13 +142,13 @@ fetch_source() {
     if fetch_source_api "$tmp"; then method="api"; fi
   fi
   if [[ -z "$method" ]]; then
-    log "falling back to manually provided source archive"
+    log "回退到手动提供的源码包"
     if fetch_source_manual "$tmp"; then method="manual"; fi
   fi
 
   if [[ -z "$method" ]]; then
     rm -rf "$tmp"
-    err "all source download methods failed. Download commit ${DSH_SOURCE_COMMIT} from https://github.com/${DSH_SOURCE_REPO} on another machine and pass --source-tarball /path/to/source.tar.gz"
+    err "所有源码下载方式均失败。请在另一台机器下载 commit ${DSH_SOURCE_COMMIT}（https://github.com/${DSH_SOURCE_REPO}）并传入 --source-tarball /path/to/source.tar.gz"
     return 1
   fi
 
@@ -162,7 +162,7 @@ fetch_source() {
   printf '%s\n' "$DSH_SOURCE_COMMIT" > "$DSH_CONFIG_DIR/source-commit.txt"
   printf '%s\n' "$method" > "$DSH_CONFIG_DIR/source-method.txt"
   chmod 644 "$DSH_CONFIG_DIR/source-commit.txt" "$DSH_CONFIG_DIR/source-method.txt"
-  ok "upstream source ready: ${DSH_SOURCE_REPO}@${DSH_SOURCE_COMMIT} (method: ${method})"
+  ok "上游源码已就绪：${DSH_SOURCE_REPO}@${DSH_SOURCE_COMMIT}（方式：${method}）"
 }
 
 usage() {
@@ -185,7 +185,7 @@ main() {
         case "$1" in
           --source-tarball) SOURCE_TARBALL="${2:?missing value}"; shift 2 ;;
           --source-tarball=*) SOURCE_TARBALL="${1#*=}"; shift ;;
-          *) die "unknown argument: $1" ;;
+          *) die "未知参数：$1" ;;
         esac
       done
       fetch_source

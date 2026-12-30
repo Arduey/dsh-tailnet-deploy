@@ -33,15 +33,15 @@ quiesce_begin() {
   cid="$(compose_container_id deepseek-harness || true)"
   if [[ -n "$cid" ]] && [[ "$(docker inspect -f '{{.State.Running}}' "$cid" 2>/dev/null || echo false)" == "true" ]]; then
     WAS_RUNNING=1
-    log "stopping DSH stack to quiesce writers before migration export"
-    dsh_compose stop -t 60 >/dev/null || warn "docker compose stop returned non-zero"
+    log "停止 DSH 服务以静止写入，保证迁移导出一致"
+    dsh_compose stop -t 60 >/dev/null || warn "docker compose stop 返回非零"
   fi
 }
 
 quiesce_end() {
   if [[ "$WAS_RUNNING" == "1" ]]; then
-    log "restarting DSH stack"
-    dsh_compose up -d --no-build >/dev/null || warn "failed to restart the DSH stack automatically; run 'dshctl start'"
+    log "重新启动 DSH 服务"
+    dsh_compose up -d --no-build >/dev/null || warn "自动重启 DSH 服务失败；请运行 'dshctl start'"
   fi
 }
 
@@ -49,10 +49,10 @@ get_passphrase() {
   local pass="${DSH_BACKUP_PASSPHRASE:-}"
   if [[ -z "$pass" ]]; then
     if ! have_tty; then
-      die "encryption requested but DSH_BACKUP_PASSPHRASE is not set and no terminal is available"
+      die "已请求加密，但未设置 DSH_BACKUP_PASSPHRASE 且没有可用终端"
     fi
     pass="$(tty_prompt_secret 'Encryption passphrase (min 8 chars): ')"
-    [[ "${#pass}" -ge 8 ]] || die "passphrase must be at least 8 characters"
+    [[ "${#pass}" -ge 8 ]] || die "口令至少需要 8 位"
   fi
   printf '%s' "$pass"
 }
@@ -62,12 +62,12 @@ encrypt_package() {
   need_cmd openssl
   pass="$(get_passphrase)"
   printf '%s\n' "$pass" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass stdin -in "$plain" -out "$out" \
-    || { rm -f "$out"; die "encryption failed"; }
+    || { rm -f "$out"; die "加密失败"; }
   rm -f "$plain"
   local dir base
   dir="$(dirname "$out")"; base="$(basename "$out")"
   ( cd "$dir" && sha256sum "$base" > "${base}.sha256" )
-  ok "encrypted package: $out"
+  ok "加密迁移包：$out"
 }
 
 create_migration() {
@@ -79,7 +79,7 @@ create_migration() {
   local avail
   avail="$(df -Pm "$outdir" | awk 'NR==2 {print $4}')"
   if [[ -n "$avail" && "$avail" -lt "$need_mb" ]]; then
-    warn "low disk space for migration destination $outdir: ${avail} MiB free (images may be large)"
+    warn "迁移包目标目录 $outdir 磁盘空间不足：剩余 ${avail} MiB（镜像可能较大）"
   fi
 
   outfile="$outdir/dsh-migration-$(date +%Y%m%d).tar.gz"
@@ -96,7 +96,7 @@ create_migration() {
   fi
   quiesce_end
   rm -rf "$staging"
-  [[ "$rc" -eq 0 ]] || die "migration package creation failed"
+  [[ "$rc" -eq 0 ]] || die "迁移包创建失败"
 
   if [[ "$ENCRYPT" == "1" ]]; then
     encrypt_package "$outfile"
@@ -116,15 +116,15 @@ build_bundle_from_backup() {
   if [[ "$WITH_IMAGES" == "1" ]]; then
     need_cmd docker
     if ! docker image inspect "$dsh_img" >/dev/null 2>&1; then
-      err "DSH image not present locally: $dsh_img"
+      err "本地不存在 DSH 镜像：$dsh_img"
       return 1
     fi
     if ! docker image inspect "$caddy_img" >/dev/null 2>&1; then
-      err "Caddy image not present locally: $caddy_img"
+      err "本地不存在 Caddy 镜像：$caddy_img"
       return 1
     fi
-    log "saving images to images.tar: $dsh_img, $caddy_img"
-    docker save -o "$dest/images.tar" "$dsh_img" "$caddy_img" || { err "docker save failed"; return 1; }
+    log "保存镜像到 images.tar：$dsh_img、$caddy_img"
+    docker save -o "$dest/images.tar" "$dsh_img" "$caddy_img" || { err "docker save 失败"; return 1; }
     local d_digest c_digest
     d_digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$dsh_img" | awk -F@ 'NF==2 {print $2; exit}')"
     c_digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$caddy_img" | awk -F@ 'NF==2 {print $2; exit}')"
@@ -172,7 +172,7 @@ main() {
           --encrypt) ENCRYPT=1; shift ;;
           --no-images) WITH_IMAGES=0; shift ;;
           -y|--yes) export DSH_ASSUME_YES=1; shift ;;
-          *) die "unknown argument: $1" ;;
+          *) die "未知参数：$1" ;;
         esac
       done
       create_migration

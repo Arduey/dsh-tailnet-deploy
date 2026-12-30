@@ -39,10 +39,10 @@ now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 timestamp() { date +%Y%m%d-%H%M%S; }
 
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
-need_cmd() { have_cmd "$1" || die "required command not found: $1"; }
+need_cmd() { have_cmd "$1" || die "缺少必需命令：$1"; }
 
 require_root() {
-  [[ "${EUID:-$(id -u)}" -eq 0 ]] || die "this command must be run as root"
+  [[ "${EUID:-$(id -u)}" -eq 0 ]] || die "该命令必须以 root 身份运行"
 }
 
 DSH_TTY_DEVICE="${DSH_TTY_DEVICE:-/dev/tty}"
@@ -54,11 +54,22 @@ have_tty() {
   ( : < "$DSH_TTY_DEVICE" ) 2>/dev/null
 }
 
+# Strip carriage returns and surrounding whitespace from an answer. Terminals
+# (and Windows/CRLF SSH clients) may deliver "y\r" or "\r" for Enter, which
+# would otherwise fail a ^[Yy]$ match while still counting as non-empty.
+_clean_answer() {
+  local a="$1"
+  a="${a//$'\r'/}"
+  a="${a#"${a%%[![:space:]]*}"}"
+  a="${a%"${a##*[![:space:]]}"}"
+  printf '%s' "$a"
+}
+
 # Read one visible answer from the controlling terminal.
 tty_prompt() {
   local prompt="$1" answer=""
   read -r -p "$prompt" answer < "$DSH_TTY_DEVICE" || true
-  printf '%s' "$answer"
+  _clean_answer "$answer"
 }
 
 # Read one hidden answer (no echo) from the controlling terminal.
@@ -66,7 +77,7 @@ tty_prompt_secret() {
   local prompt="$1" answer=""
   read -r -s -p "$prompt" answer < "$DSH_TTY_DEVICE" || true
   printf '\n' >&2
-  printf '%s' "$answer"
+  _clean_answer "$answer"
 }
 
 confirm() {
@@ -75,7 +86,7 @@ confirm() {
     return 0
   fi
   if ! have_tty; then
-    warn "$prompt (no terminal available; assuming no)"
+    warn "$prompt（没有可用终端，按否处理）"
     return 1
   fi
   if [[ "$default" == "y" ]]; then
@@ -85,7 +96,7 @@ confirm() {
     answer="$(tty_prompt "$prompt [y/N]: ")"
     answer="${answer:-n}"
   fi
-  [[ "$answer" =~ ^[Yy]$ ]]
+  [[ "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]
 }
 
 prompt_value() {
@@ -102,13 +113,13 @@ prompt_secret() {
   local prompt="$1" first second
   while true; do
     first="$(tty_prompt_secret "$prompt: ")"
-    [[ -n "$first" ]] || { warn "value must not be empty"; continue; }
+    [[ -n "$first" ]] || { warn "输入值不能为空"; continue; }
     second="$(tty_prompt_secret "$prompt (again): ")"
     if [[ "$first" == "$second" ]]; then
       printf '%s' "$first"
       return 0
     fi
-    warn "values did not match; try again"
+    warn "两次输入不一致，请重试"
   done
 }
 
@@ -116,7 +127,7 @@ prompt_secret() {
 # Configuration loading and runtime paths
 # ---------------------------------------------------------------------------
 load_defaults() {
-  [[ -f "$DSH_DEFAULTS_FILE" ]] || die "defaults file missing: $DSH_DEFAULTS_FILE"
+  [[ -f "$DSH_DEFAULTS_FILE" ]] || die "缺少默认配置文件：$DSH_DEFAULTS_FILE"
   set -a
   # shellcheck disable=SC1090
   source "$DSH_DEFAULTS_FILE"
@@ -150,7 +161,7 @@ init_paths() {
 
 # Load the deployed instance configuration into the environment.
 load_deploy_env() {
-  [[ -f "$DSH_COMPOSE_ENV" ]] || die "not installed: missing $DSH_COMPOSE_ENV"
+  [[ -f "$DSH_COMPOSE_ENV" ]] || die "尚未安装：缺少 $DSH_COMPOSE_ENV"
   set -a
   # shellcheck disable=SC1090
   source "$DSH_COMPOSE_ENV"
@@ -165,9 +176,9 @@ load_deploy_env() {
 # which keeps bcrypt `$` characters literal for both bash and Compose .env.
 file_env_set() {
   local file="$1" key="$2" value="$3" tmp
-  [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid env key: $key"
+  [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "非法的环境变量名：$key"
   if [[ "$value" == *"'"* || "$value" == *$'\n'* ]]; then
-    die "unsupported quote or newline in value for $key"
+    die "$key 的值包含不支持的引号或换行"
   fi
   mkdir -p "$(dirname "$file")"
   [[ -f "$file" ]] || : > "$file"
@@ -298,7 +309,7 @@ manifest_update() {
     mv "$tmp" "$DSH_MANIFEST"
   else
     rm -f "$tmp"
-    err "failed to update manifest: $DSH_MANIFEST"
+    err "更新 manifest 失败：$DSH_MANIFEST"
     return 1
   fi
 }

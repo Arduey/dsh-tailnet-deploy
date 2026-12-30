@@ -119,7 +119,7 @@ assert_contains "$log" "network rm dsh_default" "managed project network is remo
 assert_contains "$log" "volume rm dsh_dsh-workspace" "empty managed volume is removed"
 assert_not_contains "$log" "volume rm dsh_dsh-home" "non-empty volume is kept"
 assert_not_contains "$log" "prune" "no prune command is ever issued"
-assert_contains "$out" "refusing to remove path outside" "path outside base dir is refused"
+assert_contains "$out" "拒绝删除" "path outside base dir is refused"
 if [[ -f "$WORK/outside/keep.txt" ]]; then t_ok "outside file untouched"; else t_fail "outside file was deleted"; fi
 if [[ ! -d "$DSH_BASE_DIR/config" ]]; then t_ok "installer-created config dir removed"; else t_fail "installer-created config dir kept"; fi
 if [[ -f "$DSH_BASE_DIR/logs/install-test.log" ]]; then t_ok "logs directory and files are kept"; else t_fail "logs directory or log file was removed"; fi

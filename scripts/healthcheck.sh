@@ -37,18 +37,18 @@ wait_healthy() {
           # healthy: container defines a healthcheck and passed it.
           # running: no in-container healthcheck (gateway); readiness is
           # asserted below by healthcheck.sh verify (HTTP 401/421 checks).
-          ok "$svc is ready (${status})"
+          ok "$svc 已就绪（${status}）"
           break
           ;;
         unhealthy|exited|dead)
-          err "$svc is $status"
+          err "$svc 状态：$status"
           if [[ -n "$cid" ]]; then docker logs --tail 80 "$cid" >&2 || true; fi
           return 1
           ;;
       esac
       now="$(date +%s)"
       if [[ "$now" -ge "$deadline" ]]; then
-        err "timed out after ${timeout}s waiting for $svc (last status: ${status:-missing})"
+        err "等待 $svc 超时 ${timeout}s（最后状态：${status:-缺失}）"
         if [[ -n "$cid" ]]; then docker logs --tail 80 "$cid" >&2 || true; fi
         return 1
       fi
@@ -62,16 +62,16 @@ assert_loopback_port() {
   local port="$1" listeners
   listeners="$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E "[:.]${port}$" || true)"
   if [[ -z "$listeners" ]]; then
-    err "nothing is listening on port ${port}"
+    err "端口 ${port} 没有监听"
     return 1
   fi
   local bad
   bad="$(printf '%s\n' "$listeners" | grep -vE '^(127\.0\.0\.1|\[::1\]):' || true)"
   if [[ -n "$bad" ]]; then
-    err "port ${port} is exposed beyond loopback: $(printf '%s' "$bad" | tr '\n' ' ')"
+    err "端口 ${port} 暴露到回环之外：$(printf '%s' "$bad" | tr '\n' ' ')"
     return 1
   fi
-  ok "port ${port} is loopback-only"
+  ok "端口 ${port} 仅绑定回环地址"
 }
 
 wait_public_endpoint() {
@@ -93,11 +93,11 @@ wait_public_endpoint() {
     fi
     # Caddy Basic Auth challenge should yield 401 without credentials.
     if [[ "$code" == "401" ]]; then
-      ok "public endpoint reachable over HTTPS: ${url} (HTTP 401 without credentials, as expected)"
+      ok "公网 HTTPS 入口可达：${url}（无凭据返回 HTTP 401，符合预期）"
       return 0
     fi
     if [[ "$(date +%s)" -ge "$deadline" ]]; then
-      err "public HTTPS check failed for ${url}: last HTTP ${code} (expected 401 from Basic Auth). Check MagicDNS, Tailscale HTTPS, and 'tailscale serve status'."
+      err "公网 HTTPS 检查失败：${url}：最后 HTTP ${code}（期望 Basic Auth 返回 401）。请检查 MagicDNS、Tailscale HTTPS 和 'tailscale serve status'。"
       return 1
     fi
     sleep 3
@@ -110,7 +110,7 @@ verify_runtime() {
   # 1. Containers present and running.
   for svc in deepseek-harness vpn-gateway; do
     if [[ -z "$(compose_container_id "$svc" || true)" ]]; then
-      err "container for service $svc not found"
+      err "找不到服务 $svc 的容器"
       rc=1
     fi
   done
@@ -123,9 +123,9 @@ verify_runtime() {
   # 3. DSH web requires its own auth even on loopback.
   code="$(http_code "http://127.0.0.1:${DSH_WEB_PORT:-3080}/")"
   if [[ "$code" == "401" ]]; then
-    ok "DSH web loopback endpoint: HTTP 401 without token"
+    ok "DSH Web 回环入口：无 token 返回 HTTP 401"
   else
-    err "DSH web loopback endpoint returned HTTP ${code}, expected 401"
+    err "DSH Web 回环入口返回 HTTP ${code}，期望 401"
     rc=1
   fi
 
@@ -137,17 +137,17 @@ verify_runtime() {
   fi
   code="$(http_code "http://127.0.0.1:${DSH_DESKTOP_PORT:-6080}/vnc.html")"
   if [[ "$code" == "200" ]]; then
-    ok "noVNC loopback endpoint: HTTP 200"
+    ok "noVNC 回环入口：HTTP 200"
   else
-    err "noVNC loopback endpoint returned HTTP ${code}, expected 200"
+    err "noVNC 回环入口返回 HTTP ${code}，期望 200"
     rc=1
   fi
   if [[ -n "$rev" ]]; then
     code="$(http_code "http://127.0.0.1:${DSH_DESKTOP_PORT:-6080}/novnc-${rev}/vnc.html")"
     if [[ "$code" == "200" ]]; then
-      ok "versioned noVNC asset path available: /novnc-${rev}/vnc.html"
+      ok "带版本的 noVNC 资源路径可用：/novnc-${rev}/vnc.html"
     else
-      err "versioned noVNC path /novnc-${rev}/vnc.html returned HTTP ${code}"
+      err "带版本的 noVNC 路径 /novnc-${rev}/vnc.html 返回 HTTP ${code}"
       rc=1
     fi
   fi
@@ -155,9 +155,9 @@ verify_runtime() {
   # 5. Gateway must reject unauthenticated requests (Basic Auth challenge).
   gateway="$(http_code "http://127.0.0.1:${DSH_GATEWAY_PORT:-8080}/" -H "Host: ${DSH_PUBLIC_HOST}")"
   if [[ "$gateway" == "401" ]]; then
-    ok "gateway returns HTTP 401 without Basic Auth"
+    ok "网关无 Basic Auth 返回 HTTP 401"
   else
-    err "gateway returned HTTP ${gateway}, expected 401"
+    err "网关返回 HTTP ${gateway}，期望 401"
     rc=1
   fi
 
@@ -166,16 +166,16 @@ verify_runtime() {
   # Host must yield 421 even without credentials.
   code="$(http_code "http://127.0.0.1:${DSH_GATEWAY_PORT:-8080}/" -H "Host: wrong.invalid")"
   if [[ "$code" == "421" ]]; then
-    ok "gateway rejects unexpected Host header (HTTP 421)"
+    ok "网关拒绝异常 Host 头（HTTP 421）"
   else
-    err "gateway returned HTTP ${code} for an unexpected Host header, expected 421"
+    err "网关对异常 Host 头返回 HTTP ${code}，期望 421"
     rc=1
   fi
   code="$(http_code "http://127.0.0.1:${DSH_GATEWAY_PORT:-8080}/" -H "Host: ${DSH_PUBLIC_HOST}")"
   if [[ "$code" == "401" ]]; then
-    ok "gateway accepts the declared Host and enforces Basic Auth (HTTP 401)"
+    ok "网关接受声明的 Host 并强制 Basic Auth（HTTP 401）"
   else
-    err "gateway returned HTTP ${code} for the declared Host without credentials, expected 401"
+    err "网关对声明的 Host 无凭据返回 HTTP ${code}，期望 401"
     rc=1
   fi
 

@@ -26,7 +26,7 @@ assert_contains "$src" "pkgs.tailscale.com/stable/debian" "Tailscale official AP
 assert_contains "$src" "--force-confdef" "apt runs non-interactively without clobbering configs"
 assert_contains "$src" "--no-install-recommends" "apt installs minimal packages"
 assert_contains "$src" "NEED_DOCKER=0" "Docker install is conditional on Docker being absent"
-assert_contains "$src" "existing Docker Engine is left untouched" "compose-only path keeps existing Docker"
+assert_contains "$src" "已有 Docker Engine 保持不动" "compose-only path keeps existing Docker"
 
 t_begin "dry-run plan on a Debian 13 fixture never modifies the system"
 cat > "$WORK/os-release-debian13" <<'EOF'
@@ -39,8 +39,8 @@ rc=0
 out="$(DSH_BOOTSTRAP_OS_RELEASE_FILE="$WORK/os-release-debian13" DSH_BOOTSTRAP_DRY_RUN=1 \
   bash "$BOOTSTRAP" plan 2>&1)" || rc=$?
 assert_eq "$rc" "0" "plan exits 0 on Debian 13 fixture"
-assert_contains "$out" "dry-run: no changes were made" "plan reports dry-run"
-if grep -qE 'Install missing base packages|Install Docker Engine|Install Tailscale|environment already complete' <<<"$out"; then
+assert_contains "$out" "dry-run：未做任何改动" "plan reports dry-run"
+if grep -qE '安装缺失的基础软件包|安装 Docker Engine|安装 Tailscale|环境已完整' <<<"$out"; then
   t_ok "plan prints environment summary for this host"
 else
   t_fail "plan output missing environment summary: $out"
@@ -58,7 +58,7 @@ if DSH_BOOTSTRAP_OS_RELEASE_FILE="$WORK/os-release-ubuntu" \
 else
   t_ok "plan refuses unsupported OS without DSH_ALLOW_UNSUPPORTED_OS"
 fi
-assert_contains "$(cat "$WORK/ubuntu.log")" "unsupported OS" "clear unsupported-OS message"
+assert_contains "$(cat "$WORK/ubuntu.log")" "不支持的操作系统" "clear unsupported-OS message"
 
 t_begin "plan with --no-auto-install on unsupported OS still refused; deps requires terminal/apt only when applying"
 if DSH_BOOTSTRAP_OS_RELEASE_FILE="$WORK/os-release-ubuntu" DSH_ALLOW_UNSUPPORTED_OS=1 \
@@ -84,12 +84,12 @@ FAKE
 chmod +x "$WORK/fakebin/docker"
 pf="$(PATH="$WORK/fakebin:$PATH" FAKE_COMPOSE_VERSION=5.8.1 bash "$PROJECT_DIR/scripts/preflight.sh" compose 2>&1)" && pf_rc=0 || pf_rc=$?
 assert_eq "$pf_rc" "0" "preflight compose passes for 5.8.1"
-assert_contains "$pf" "Docker Compose: 5.8.1" "preflight reports the 5.x version"
+assert_contains "$pf" "Docker Compose：5.8.1" "preflight reports the 5.x version"
 pf2="$(PATH="$WORK/fakebin:$PATH" FAKE_COMPOSE_VERSION=2.29.7 bash "$PROJECT_DIR/scripts/preflight.sh" compose 2>&1)" && pf2_rc=0 || pf2_rc=$?
 assert_eq "$pf2_rc" "0" "preflight compose passes for 2.x as well"
-assert_contains "$pf2" "Docker Compose: 2.29.7" "preflight reports the 2.x version"
+assert_contains "$pf2" "Docker Compose：2.29.7" "preflight reports the 2.x version"
 pf3="$(PATH="$WORK/fakebin:$PATH" FAKE_COMPOSE_VERSION=not-a-version bash "$PROJECT_DIR/scripts/preflight.sh" compose 2>&1)" && pf3_rc=0 || pf3_rc=$?
 assert_ne "$pf3_rc" "0" "preflight compose rejects a non-version string"
-assert_contains "$pf3" "unrecognised Docker Compose version" "preflight explains the rejection"
+assert_contains "$pf3" "无法识别的 Docker Compose 版本" "preflight explains the rejection"
 
 t_end

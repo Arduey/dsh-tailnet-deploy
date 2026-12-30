@@ -25,52 +25,52 @@ check_os() {  local id="" version_id="" codename=""
   fi
   if [[ "$id" != "debian" || "$version_id" != "13" ]]; then
     if [[ "${DSH_ALLOW_UNSUPPORTED_OS:-0}" == "1" ]]; then
-      warn "unsupported OS (${id:-unknown} ${version_id:-unknown}); continuing because DSH_ALLOW_UNSUPPORTED_OS=1"
+      warn "不支持的操作系统（${id:-unknown} ${version_id:-unknown}），因 DSH_ALLOW_UNSUPPORTED_OS=1 继续"
       return 0
     fi
-    err "unsupported OS: ${id:-unknown} ${version_id:-unknown} (target is Debian 13 / trixie). Set DSH_ALLOW_UNSUPPORTED_OS=1 to override for testing."
+    err "不支持的操作系统：${id:-unknown} ${version_id:-unknown}（目标为 Debian 13 / trixie）。测试时可设 DSH_ALLOW_UNSUPPORTED_OS=1 覆盖。"
     return 1
   fi
-  ok "OS: Debian ${version_id} (${codename:-trixie})"
+  ok "操作系统：Debian ${version_id}（${codename:-trixie}）"
 }
 
 check_arch() {
   local machine
   machine="$(uname -m)"
   if [[ "$machine" != "x86_64" ]]; then
-    err "unsupported architecture: $machine (target is x86_64 / amd64)"
+    err "不支持的架构：$machine（目标为 x86_64 / amd64）"
     return 1
   fi
-  ok "Architecture: $machine"
+  ok "架构：$machine"
 }
 
 check_docker() {
   if ! have_cmd docker; then
-    err "docker not found. Install Docker Engine from https://docs.docker.com/engine/install/debian/ and re-run; this installer never installs or reinstalls Docker."
+    err "未找到 docker。请先按 https://docs.docker.com/engine/install/debian/ 安装 Docker Engine 后重试；本安装器不会卸载或重装 Docker。"
     return 1
   fi
   if ! docker info >/dev/null 2>&1; then
-    err "Docker daemon is not reachable (is the service running and are you root?)"
+    err "无法连接 Docker 守护进程（服务是否在运行？是否以 root 执行？）"
     return 1
   fi
   local version arch
   version="$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown)"
   arch="$(docker info --format '{{.Architecture}}' 2>/dev/null || echo unknown)"
   if [[ "$arch" != "x86_64" && "$arch" != "amd64" ]]; then
-    err "Docker server architecture is $arch; this release supports amd64 only"
+    err "Docker 服务端架构为 $arch；本版本仅支持 amd64"
     return 1
   fi
-  ok "Docker Engine: ${version} (${arch})"
+  ok "Docker Engine：${version}（${arch}）"
 }
 
 check_compose() {
   if ! have_cmd docker; then
-    err "docker not found; cannot check Docker Compose"
+    err "未找到 docker，无法检查 Docker Compose"
     return 1
   fi
   local version
   if ! version="$(docker compose version --short 2>/dev/null)"; then
-    err "Docker Compose plugin is missing. On Debian 13 add Docker's official APT source (https://download.docker.com/linux/debian trixie) and install docker-compose-plugin; do not install from the Debian base repo."
+    err "缺少 Docker Compose 插件。在 Debian 13 上请添加 Docker 官方 APT 源（https://download.docker.com/linux/debian trixie）并安装 docker-compose-plugin；不要使用 Debian 基础源里的包。"
     return 1
   fi
   # The Compose v2 plugin line moved to 5.x release versioning upstream
@@ -79,9 +79,9 @@ check_compose() {
   # the legacy python `docker-compose` v1 binary is rejected (it has no
   # `version --short` subcommand at all, so it fails above).
   if [[ "$version" =~ ^v?[0-9]+\.[0-9]+ ]]; then
-    ok "Docker Compose: ${version} (plugin)"
+    ok "Docker Compose：${version}（插件）"
   else
-    err "unrecognised Docker Compose version: '${version}'"
+    err "无法识别的 Docker Compose 版本：'${version}'"
     return 1
   fi
 }
@@ -96,10 +96,10 @@ check_disk() {
   avail="$(df -Pm "$target" | awk 'NR==2 {print $4}')"
   local need="${DSH_MIN_DISK_FREE_MB:-10240}"
   if [[ -z "$avail" || "$avail" -lt "$need" ]]; then
-    err "insufficient free disk on $target: ${avail:-unknown} MiB available, ${need} MiB required"
+    err "$target 磁盘可用空间不足：剩余 ${avail:-unknown} MiB，需要 ${need} MiB"
     return 1
   fi
-  ok "Disk: ${avail} MiB free on $target (need ${need} MiB)"
+  ok "磁盘：$target 剩余 ${avail} MiB（需要 ${need} MiB）"
 }
 
 check_network() {
@@ -109,46 +109,46 @@ check_network() {
   dockerhub="$(curl -4 -sS -o /dev/null -w '%{http_code}' --connect-timeout 8 --max-time 15 https://registry-1.docker.io/v2/ 2>/dev/null || echo 000)"
 
   if [[ "$github" =~ ^(2|3) ]]; then
-    ok "Network: github.com reachable (HTTP $github)"
+    ok "网络：github.com 可达（HTTP $github）"
   else
-    err "Network: github.com unreachable (HTTP $github). Source download fallbacks to Codeload/API also require GitHub connectivity."
+    err "网络：github.com 不可达（HTTP $github）。Codeload/API 源码回退同样需要 GitHub 连通。"
     failed=1
   fi
   if [[ "$ghcr" != "000" ]]; then
-    ok "Network: ghcr.io reachable (HTTP $ghcr)"
+    ok "网络：ghcr.io 可达（HTTP $ghcr）"
   else
-    err "Network: ghcr.io unreachable (HTTP $ghcr) — DSH image pull from GHCR will fail"
+    err "网络：ghcr.io 不可达（HTTP $ghcr）—— 从 GHCR 拉取 DSH 镜像会失败"
     failed=1
   fi
   if [[ "$dockerhub" != "000" ]]; then
-    ok "Network: registry-1.docker.io reachable (HTTP $dockerhub)"
+    ok "网络：registry-1.docker.io 可达（HTTP $dockerhub）"
   else
-    warn "Network: registry-1.docker.io unreachable (HTTP $dockerhub). This is expected on some hosts: DSH will use GHCR; the Caddy image needs the GitHub Release archive fallback or a manual archive."
+    warn "网络：registry-1.docker.io 不可达（HTTP $dockerhub）。部分主机属正常现象：DSH 走 GHCR；Caddy 镜像会回退到 GitHub Release 归档或官方二进制本地构建。"
   fi
   return "$failed"
 }
 
 check_tailscale() {
   if ! have_cmd tailscale; then
-    err "tailscale not found. Install it from https://tailscale.com/download/linux and run 'tailscale up', then re-run."
+    err "未找到 tailscale。请按 https://tailscale.com/download/linux 安装并执行 'tailscale up' 后重试。"
     return 1
   fi
   local version state host
   version="$(tailscale version 2>/dev/null | head -n1 || echo unknown)"
   state="$(tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null || true)"
   if [[ "$state" != "Running" ]]; then
-    err "tailscale is not connected (BackendState=${state:-unknown}). Run 'tailscale up' and authorize this device, then re-run."
+    err "Tailscale 未连接（BackendState=${state:-unknown}）。请执行 'tailscale up' 授权本设备后重试。"
     return 1
   fi
   host="$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//')"
   if [[ -z "$host" ]]; then
-    warn "Tailscale is running but no MagicDNS name was reported; HTTPS via Tailscale Serve requires MagicDNS + HTTPS enabled for the tailnet."
+    warn "Tailscale 已运行但未获取到 MagicDNS 名称；Tailscale Serve 需要 tailnet 启用 MagicDNS + HTTPS。"
   fi
   if ! tailscale serve status >/dev/null 2>&1; then
-    err "tailscale serve is unavailable on this version. Upgrade Tailscale and re-run."
+    err "当前 Tailscale 版本不支持 serve。请升级 Tailscale 后重试。"
     return 1
   fi
-  ok "Tailscale: ${version} (connected${host:+, MagicDNS $host})"
+  ok "Tailscale：${version}（已连接${host:+, MagicDNS $host}）"
 }
 
 usage() {
@@ -163,18 +163,18 @@ check_tools() {
   local missing=0 t
   for t in curl tar jq sha256sum ss; do
     if ! have_cmd "$t"; then
-      err "required command not found: $t"
+      err "缺少必需命令：$t"
       missing=1
     fi
   done
   if ! have_cmd openssl; then
-    warn "openssl not found; encrypted backup/migration (--encrypt) will be unavailable"
+    warn "未找到 openssl；加密备份/迁移（--encrypt）将不可用"
   fi
   if ! have_cmd git; then
-    warn "git not found; source download will skip the git method and use Codeload/API TAR"
+    warn "未找到 git；源码下载会跳过 git 方式，改用 Codeload/API TAR"
   fi
   if [[ "$missing" -eq 0 ]]; then
-    ok "core tools present: curl tar jq sha256sum ss"
+    ok "基础工具齐全：curl tar jq sha256sum ss"
   fi
   return "$missing"
 }

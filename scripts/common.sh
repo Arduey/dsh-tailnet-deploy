@@ -273,13 +273,13 @@ volume_is_empty() {
 
 volume_has_managed_label() {
   local val
-  val="$(docker volume inspect --format "{{index .Labels \"$DSH_MANAGED_LABEL\"}}" "$1" 2>/dev/null)" || return 1
+  val="$(docker volume inspect --format "{{index .Labels \"$DSH_MANAGED_LABEL\"}}" "$1" 2>/dev/null | tr -d '\r')" || return 1
   [[ "$val" == "$DSH_MANAGED_VALUE" ]]
 }
 
 container_is_managed() {
   local val
-  val="$(docker inspect --format "{{index .Config.Labels \"$DSH_MANAGED_LABEL\"}}" "$1" 2>/dev/null)" || return 1
+  val="$(docker inspect --format "{{index .Config.Labels \"$DSH_MANAGED_LABEL\"}}" "$1" 2>/dev/null | tr -d '\r')" || return 1
   [[ "$val" == "$DSH_MANAGED_VALUE" ]]
 }
 
@@ -340,7 +340,7 @@ manifest_has_resource() { # kind name
 }
 
 manifest_list_resources() { # kind
-  jq -r --arg k "$1" '(.created[$k] // []) | .[].name' "$DSH_MANIFEST" 2>/dev/null
+  jq -r --arg k "$1" '(.created[$k] // []) | .[].name' "$DSH_MANIFEST" 2>/dev/null | tr -d '\r'
 }
 
 manifest_add_path() { # path

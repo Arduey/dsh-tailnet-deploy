@@ -76,7 +76,9 @@ verify_package() {
   [[ -f "$root/compose.env" ]] || { err "missing compose.env"; missing=1; }
   [[ -f "$root/Caddyfile" ]] || { err "missing Caddyfile"; missing=1; }
 
+  # Strip any CR that Windows jq builds may emit in text output.
   while IFS= read -r file; do
+    file="${file%$'\r'}"
     [[ -n "$file" ]] || continue
     [[ -f "$root/volumes/$file" ]] || { err "missing volume archive: volumes/$file"; missing=1; }
   done < <(jq -r '.volumes[]?.file' "$root/manifest.json")

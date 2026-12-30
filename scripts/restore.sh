@@ -261,6 +261,7 @@ restore_package() {
   # 6. Volumes (project-prefixed, labelled, restored with numeric ownership).
   step "[restore 4/7] Data volumes"
   while IFS=$'\t' read -r key old_name file; do
+    key="${key%$'\r'}"; old_name="${old_name%$'\r'}"; file="${file%$'\r'}"
     [[ -n "$key" && -n "$file" ]] || continue
     [[ -f "$root/volumes/$file" ]] || die "package is missing volume archive volumes/$file"
     new_name="${DSH_PROJECT_NAME}_${key}"

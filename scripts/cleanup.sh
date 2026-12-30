@@ -38,7 +38,7 @@ remove_created_containers() {
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     if docker inspect "$name" >/dev/null 2>&1; then
-      label="$(docker inspect --format "{{index .Config.Labels \"$DSH_MANAGED_LABEL\"}}" "$name" 2>/dev/null || true)"
+      label="$(docker inspect --format "{{index .Config.Labels \"$DSH_MANAGED_LABEL\"}}" "$name" 2>/dev/null | tr -d '\r' || true)"
       if [[ "$label" != "$DSH_MANAGED_VALUE" ]]; then
         warn "container $name lacks managed label; refusing to delete"
         continue
@@ -55,7 +55,7 @@ remove_created_networks() {
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     if docker network inspect "$name" >/dev/null 2>&1; then
-      project_label="$(docker network inspect --format '{{index .Labels "com.docker.compose.project"}}' "$name" 2>/dev/null || true)"
+      project_label="$(docker network inspect --format '{{index .Labels "com.docker.compose.project"}}' "$name" 2>/dev/null | tr -d '\r' || true)"
       if [[ "$project_label" != "${DSH_PROJECT_NAME:-dsh}" ]]; then
         warn "network $name does not belong to compose project ${DSH_PROJECT_NAME:-dsh}; refusing to delete"
         continue
@@ -89,12 +89,22 @@ remove_created_volumes() {
 }
 
 # --- filesystem paths created by the installer ------------------------------
+# Normalise a path to the host's canonical form for comparison. On Linux this
+# is just realpath; on MSYS/Cygwin it also converts Windows drive paths.
+canonical_path() {
+  local p="$1"
+  if have_cmd cygpath; then
+    p="$(cygpath -u "$p" 2>/dev/null || printf '%s' "$p")"
+  fi
+  realpath -m "$p"
+}
+
 remove_created_paths() {
   local base_abs path abs
-  base_abs="$(realpath -m "$DSH_BASE_DIR")"
+  base_abs="$(canonical_path "$DSH_BASE_DIR")"
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
-    abs="$(realpath -m "$path")"
+    abs="$(canonical_path "$path")"
     # Safety: never delete anything outside the install base directory.
     if [[ "$abs" != "$base_abs"/* ]]; then
       warn "refusing to remove path outside ${base_abs}: $path"
@@ -107,7 +117,7 @@ remove_created_paths() {
       log "removing installer-created path: $abs"
       run rm -rf -- "$abs"
     fi
-  done < <(jq -r '(.created.paths // [])[]' "$DSH_MANIFEST" 2>/dev/null || true)
+  done < <(jq -r '(.created.paths // [])[]' "$DSH_MANIFEST" 2>/dev/null | tr -d '\r' || true)
 }
 
 rollback_install() {
@@ -135,7 +145,7 @@ remove_project_containers() {
   local id name label
   while read -r id name; do
     [[ -n "$id" ]] || continue
-    label="$(docker inspect --format "{{index .Config.Labels \"$DSH_MANAGED_LABEL\"}}" "$id" 2>/dev/null || true)"
+    label="$(docker inspect --format "{{index .Config.Labels \"$DSH_MANAGED_LABEL\"}}" "$id" 2>/dev/null | tr -d '\r' || true)"
     if [[ "$label" != "$DSH_MANAGED_VALUE" ]]; then
       warn "container $name in project ${DSH_PROJECT_NAME} lacks managed label; leaving it"
       continue

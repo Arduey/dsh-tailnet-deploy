@@ -32,7 +32,14 @@ parse_fmt_name() {
     esac
   done
 }
-in_list() { printf '%s\n' "${!1:-}" | grep -Fxq "$2"; }
+in_list() {
+  local item
+  for item in ${!1:-}; do
+    item="${item%$'\r'}"
+    [[ "$item" == "$2" ]] && return 0
+  done
+  return 1
+}
 case "$cmd" in
   inspect)
     parse_fmt_name "$@"
@@ -81,8 +88,9 @@ export FAKE_VOLUMES="dsh_dsh-home dsh_dsh-workspace"
 : > "$FAKE_DOCKER_LOG"
 
 export DSH_BASE_DIR="$WORK/base"
-mkdir -p "$DSH_BASE_DIR/config" "$WORK/outside"
+mkdir -p "$DSH_BASE_DIR/config" "$DSH_BASE_DIR/logs" "$WORK/outside"
 printf 'precious\n' > "$WORK/outside/keep.txt"
+printf 'install log line\n' > "$DSH_BASE_DIR/logs/install-test.log"
 
 # Build a manifest that includes one managed container + one foreign container
 # (must be refused by label check), one non-empty + one empty volume, paths
@@ -114,7 +122,7 @@ assert_not_contains "$log" "prune" "no prune command is ever issued"
 assert_contains "$out" "refusing to remove path outside" "path outside base dir is refused"
 if [[ -f "$WORK/outside/keep.txt" ]]; then t_ok "outside file untouched"; else t_fail "outside file was deleted"; fi
 if [[ ! -d "$DSH_BASE_DIR/config" ]]; then t_ok "installer-created config dir removed"; else t_fail "installer-created config dir kept"; fi
-if [[ -d "$DSH_BASE_DIR/logs" ]]; then t_ok "logs directory is kept"; else t_fail "logs directory missing"; fi
+if [[ -f "$DSH_BASE_DIR/logs/install-test.log" ]]; then t_ok "logs directory and files are kept"; else t_fail "logs directory or log file was removed"; fi
 assert_eq "$(bash -c 'source "'"$PROJECT_DIR"'/scripts/common.sh"; source "'"$PROJECT_DIR"'/config/defaults.env"; DSH_BASE_DIR="'"$DSH_BASE_DIR"'"; init_paths; manifest_state')" "failed" "manifest state becomes failed"
 
 t_begin "rollback refuses when the manifest says installed"

@@ -71,4 +71,25 @@ fi
 t_begin "plan mentions authkey option when Tailscale needs connection"
 assert_contains "$src" "DSH_TAILSCALE_AUTHKEY" "Tailscale unattended join is supported"
 
+t_begin "preflight accepts the 5.x Compose plugin version line"
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/docker" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$1" == "compose" && "$2" == "version" && "$3" == "--short" ]]; then
+  echo "${FAKE_COMPOSE_VERSION:-5.8.1}"
+  exit 0
+fi
+exit 1
+FAKE
+chmod +x "$WORK/fakebin/docker"
+pf="$(PATH="$WORK/fakebin:$PATH" FAKE_COMPOSE_VERSION=5.8.1 bash "$PROJECT_DIR/scripts/preflight.sh" compose 2>&1)" && pf_rc=0 || pf_rc=$?
+assert_eq "$pf_rc" "0" "preflight compose passes for 5.8.1"
+assert_contains "$pf" "Docker Compose: 5.8.1" "preflight reports the 5.x version"
+pf2="$(PATH="$WORK/fakebin:$PATH" FAKE_COMPOSE_VERSION=2.29.7 bash "$PROJECT_DIR/scripts/preflight.sh" compose 2>&1)" && pf2_rc=0 || pf2_rc=$?
+assert_eq "$pf2_rc" "0" "preflight compose passes for 2.x as well"
+assert_contains "$pf2" "Docker Compose: 2.29.7" "preflight reports the 2.x version"
+pf3="$(PATH="$WORK/fakebin:$PATH" FAKE_COMPOSE_VERSION=not-a-version bash "$PROJECT_DIR/scripts/preflight.sh" compose 2>&1)" && pf3_rc=0 || pf3_rc=$?
+assert_ne "$pf3_rc" "0" "preflight compose rejects a non-version string"
+assert_contains "$pf3" "unrecognised Docker Compose version" "preflight explains the rejection"
+
 t_end

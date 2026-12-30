@@ -70,13 +70,20 @@ check_compose() {
   fi
   local version
   if ! version="$(docker compose version --short 2>/dev/null)"; then
-    err "Docker Compose V2 plugin is missing. On Debian 13 add Docker's official APT source (https://download.docker.com/linux/debian trixie) and install docker-compose-plugin; do not install from the Debian base repo."
+    err "Docker Compose plugin is missing. On Debian 13 add Docker's official APT source (https://download.docker.com/linux/debian trixie) and install docker-compose-plugin; do not install from the Debian base repo."
     return 1
   fi
-  case "$version" in
-    v2.*|2.*) ok "Docker Compose: $version" ;;
-    *) warn "unexpected Docker Compose version: $version (expected V2)"; return 1 ;;
-  esac
+  # The Compose v2 plugin line moved to 5.x release versioning upstream
+  # (v5.8.1 is the current stable at the time of writing). Any semantic
+  # version returned by `docker compose version --short` is acceptable; only
+  # the legacy python `docker-compose` v1 binary is rejected (it has no
+  # `version --short` subcommand at all, so it fails above).
+  if [[ "$version" =~ ^v?[0-9]+\.[0-9]+ ]]; then
+    ok "Docker Compose: ${version} (plugin)"
+  else
+    err "unrecognised Docker Compose version: '${version}'"
+    return 1
+  fi
 }
 
 check_disk() {

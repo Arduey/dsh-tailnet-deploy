@@ -55,7 +55,7 @@ Debian 13（amd64）上的 **DeepSeek Harness（DSH）Docker Compose 一键部�
 | Compose | 缺失时自动从 Docker 官方 APT 源安装 `docker-compose-plugin` |
 | 网络 | GitHub 可达；GHCR 可达（Docker Hub 可选，有多级自动回退） |
 | VPN | Tailscale 缺失时自动安装；设备授权为浏览器交互登录或 `DSH_TAILSCALE_AUTHKEY=tskey-auth-...`；tailnet 需启用 MagicDNS 与 HTTPS |
-| 其他命令 | `curl`、`tar`、`gzip`、`jq`、`coreutils`、`iproute2`、`openssl`、`git`、`ca-certificates`，缺失时自动安装 |
+| 其他命令 | `curl`、`tar`、`gzip`、`jq`、`coreutils`、`iproute2`、`openssl`、`git`、`apache2-utils`（`htpasswd`）、`ca-certificates`，缺失时自动安装 |
 | 磁盘 | 建议至少 10 GiB 可用空间 |
 
 ### 自动环境准备
@@ -203,6 +203,9 @@ DSH 是单用户、可执行代码的 Agent 环境，网关**不会**让它变�
 - [ ] 失败回滚测试，确认不影响其他 Docker 项目。
 
 ## 故障排查
+
+**日志出现 `生成 bcrypt 哈希失败` / `hash-password 输出异常`。**
+Caddy 2.11.x 的 CLI 已不再提供 `hash-password` 子命令（上游 README 里的 `caddy hash-password` 是旧写法）。安装器现在改为本机生成 bcrypt 哈希：优先 `htpasswd -nbBC 14`（`apache2-utils`），其次 `python3` 的 `bcrypt` 模块，最后才回退到旧版 Caddy 镜像。缺少工具时安装器的环境准备会自动安装 `apache2-utils`；也可以手动 `apt-get install -y apache2-utils` 后重新运行安装。
 
 **`git clone` 出现 `GnuTLS recv error (-110)`，但 `curl` 能访问 GitHub。**
 安装器已按固定 commit 自动回退到 Codeload TAR 与 GitHub API TAR，并对 git 使用 HTTP/1.1。也可以在另一台机器下载该 commit 的 tar 包后执行

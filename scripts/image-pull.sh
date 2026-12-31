@@ -359,18 +359,89 @@ pull_caddy_image() {
   return 1
 }
 
+# Validate a bcrypt hash produced by any strategy below.
+_is_bcrypt_hash() {
+  [[ "$1" =~ ^\$2[aby]\$[0-9]{2}\$.{53}$ ]]
+}
+
+# Extract the first valid bcrypt hash line from arbitrary command output.
+_extract_bcrypt_hash() {
+  local out="$1" line
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    if _is_bcrypt_hash "$line"; then
+      printf '%s' "$line"
+      return 0
+    fi
+  done <<<"$out"
+  return 1
+}
+
+# Password-hash generation strategies, in order:
+#   1. htpasswd -nbBC 14  (apache2-utils, Debian/Ubuntu and most distros)
+#   2. python3 with the bcrypt module
+#   3. python3 + libcrypt crypt(3) (removed in Python 3.13; kept as a fallback)
+#   4. caddy hash-password inside the Caddy image (older Caddy releases; not
+#      present in Caddy 2.11.x, so it is last and informational only)
 caddy_hash_password() {
   local plaintext="$1" img="${DSH_CADDY_IMAGE:-$DSH_CADDY_IMAGE_DOCKERHUB}" out hash
+
   [[ -n "$plaintext" ]] || { err "密码为空"; return 1; }
-  out="$(docker run --rm --network none "$img" hash-password --plaintext "$plaintext" 2>/dev/null)" || {
-    err "使用 $img 生成 bcrypt 哈希失败"
-    return 1
-  }
-  # shellcheck disable=SC2016 # regex literal, not shell expansion
-  hash="$(printf '%s\n' "$out" | grep -E '^\$2[aby]\$' | tail -n1)"
-  [[ -n "$hash" ]] || hash="$(printf '%s\n' "$out" | tail -n1)"
-  [[ "$hash" == \$2* ]] || { err "hash-password 输出异常"; return 1; }
-  printf '%s' "$hash"
+
+  # 1. htpasswd
+  if have_cmd htpasswd; then
+    out="$(htpasswd -nbBC 14 dsh "$plaintext" 2>/dev/null)" || true
+    hash="${out#*:}"
+    if _is_bcrypt_hash "$hash"; then
+      printf '%s' "$hash"; return 0
+    fi
+  fi
+
+  # 2. python3 + bcrypt module
+  if have_cmd python3 && python3 -c 'import bcrypt' >/dev/null 2>&1; then
+    out="$(python3 - "$plaintext" <<'PY' 2>/dev/null
+import sys
+try:
+    import bcrypt
+    print(bcrypt.hashpw(sys.argv[1].encode(), bcrypt.gensalt(rounds=14)).decode())
+except Exception:
+    sys.exit(1)
+PY
+)" || true
+    hash="$(_extract_bcrypt_hash "$out" || true)"
+    if _is_bcrypt_hash "$hash"; then
+      printf '%s' "$hash"; return 0
+    fi
+  fi
+
+  # 3. python3 crypt(3) with blowfish (older Python only)
+  if have_cmd python3; then
+    out="$(python3 - "$plaintext" <<'PY' 2>/dev/null
+import sys
+try:
+    import crypt
+    print(crypt.crypt(sys.argv[1], crypt.mksalt(crypt.METHOD_BLOWFISH)))
+except Exception:
+    sys.exit(1)
+PY
+)" || true
+    hash="$(_extract_bcrypt_hash "$out" || true)"
+    if _is_bcrypt_hash "$hash"; then
+      printf '%s' "$hash"; return 0
+    fi
+  fi
+
+  # 4. Legacy Caddy image (only when the caddy CLI still ships the command)
+  if have_cmd docker; then
+    out="$(docker run --rm --network none "$img" hash-password --plaintext "$plaintext" 2>/dev/null)" || true
+    hash="$(_extract_bcrypt_hash "$out" || true)"
+    if _is_bcrypt_hash "$hash"; then
+      printf '%s' "$hash"; return 0
+    fi
+  fi
+
+  err "无法生成 bcrypt 哈希：请安装 apache2-utils（提供 htpasswd）或 python3-bcrypt，然后重试"
+  return 1
 }
 
 usage() {

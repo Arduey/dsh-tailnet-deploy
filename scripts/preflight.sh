@@ -173,6 +173,9 @@ check_tools() {
   if ! have_cmd git; then
     warn "未找到 git；源码下载会跳过 git 方式，改用 Codeload/API TAR"
   fi
+  if ! have_cmd htpasswd; then
+    warn "未找到 htpasswd（apache2-utils）；生成网关密码哈希时会尝试 python3 或 Caddy 镜像"
+  fi
   if [[ "$missing" -eq 0 ]]; then
     ok "基础工具齐全：curl tar jq sha256sum ss"
   fi

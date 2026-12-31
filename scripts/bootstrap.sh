@@ -95,6 +95,9 @@ build_plan() {
   have_cmd ss || add_package_if_missing iproute2
   have_cmd openssl || add_package_if_missing openssl
   have_cmd git || add_package_if_missing git
+  # bcrypt hash for the gateway Basic Auth password: htpasswd comes from
+  # apache2-utils; it is the most reliable generator on Debian 13.
+  have_cmd htpasswd || add_package_if_missing apache2-utils
   [[ -f /etc/ssl/certs/ca-certificates.crt ]] || add_package_if_missing ca-certificates
   if [[ "${#MISSING_PACKAGES[@]}" -gt 0 ]]; then
     PLAN_ACTIONS+=("通过 apt 安装缺失的基础软件包：${MISSING_PACKAGES[*]}")

@@ -75,7 +75,7 @@ topology is **designed but not yet verified on a real host** (see below).
 | Compose | Auto-installed (`docker-compose-plugin`) from Docker's official APT repo if missing |
 | Network | GitHub reachable; GHCR reachable (Docker Hub optional — automatic fallbacks exist) |
 | VPN | Tailscale auto-installed if missing; device authorization is interactive (browser) or via `DSH_TAILSCALE_AUTHKEY=tskey-auth-...`; MagicDNS + HTTPS enabled on the tailnet |
-| Other tools | `curl`, `tar`, `gzip`, `jq`, `coreutils`, `iproute2`, `openssl`, `git`, `ca-certificates` — auto-installed if missing |
+| Other tools | `curl`, `tar`, `gzip`, `jq`, `coreutils`, `iproute2`, `openssl`, `git`, `apache2-utils` (`htpasswd`), `ca-certificates` — auto-installed if missing |
 | Disk | ≥ 10 GiB free recommended |
 
 ### Automatic environment preparation
@@ -258,6 +258,14 @@ Checked so far (local, without Docker):
 - [ ] Failure-rollback test confirming other Docker projects are unaffected.
 
 ## Troubleshooting
+
+**The installer log says `生成 bcrypt 哈希失败` / `hash-password 输出异常`.**
+The Caddy 2.11.x CLI no longer ships a `hash-password` subcommand (the upstream
+README's `caddy hash-password` is an older instruction). The installer now
+generates the bcrypt hash locally: `htpasswd -nbBC 14` (from `apache2-utils`)
+first, then Python's `bcrypt` module, and only finally the legacy Caddy image.
+`apache2-utils` is installed automatically by the environment preparation step;
+you can also run `apt-get install -y apache2-utils` and re-run the installer.
 
 **Git clone fails with `GnuTLS recv error (-110)` while `curl` to GitHub works.**
 The installer already retries with the Codeload TAR and GitHub API TAR for the

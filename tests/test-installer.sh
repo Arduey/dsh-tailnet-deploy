@@ -81,4 +81,19 @@ assert_contains "$hc" 'Host: wrong.invalid' "healthcheck sends a wrong Host"
 assert_contains "$hc" '网关拒绝异常 Host 头（HTTP 421）' "healthcheck expects 421 for wrong Host"
 assert_not_contains "$hc" '-u "probe:wrong"' "healthcheck no longer relies on throwaway credentials"
 
+t_begin "bcrypt hash generation no longer depends on caddy hash-password"
+ip="$(cat "$PROJECT_DIR/scripts/image-pull.sh")"
+assert_contains "$ip" "htpasswd -nbBC 14" "htpasswd is the first bcrypt strategy"
+assert_contains "$ip" "python3 with the bcrypt module" "python3 bcrypt fallback documented"
+assert_contains "$ip" "older Caddy releases; not" "caddy hash-password is documented as legacy-only"
+# The generator must try htpasswd before docker, and must validate the hash.
+ht_line=$(grep -n 'htpasswd -nbBC 14' "$PROJECT_DIR/scripts/image-pull.sh" | head -n1 | cut -d: -f1)
+docker_line=$(grep -n 'hash-password --plaintext' "$PROJECT_DIR/scripts/image-pull.sh" | head -n1 | cut -d: -f1)
+if [[ -n "$ht_line" && -n "$docker_line" && "$ht_line" -lt "$docker_line" ]]; then
+  t_ok "htpasswd strategy is tried before the legacy caddy image path"
+else
+  t_fail "htpasswd must be tried before caddy hash-password (ht=$ht_line docker=$docker_line)"
+fi
+assert_contains "$ip" "_is_bcrypt_hash" "generated hash is validated"
+
 t_end

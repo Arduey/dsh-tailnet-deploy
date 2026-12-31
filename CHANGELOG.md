@@ -6,6 +6,21 @@ and the project uses semantic versioning with pre-release tags.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Gateway password hashing on Caddy 2.11.x**: the Caddy CLI no longer ships
+  `hash-password`, so `docker run … caddy hash-password` always failed with
+  `生成 bcrypt 哈希失败`. Hashing now happens locally with ordered strategies:
+  `htpasswd -nbBC 14` (apache2-utils), Python `bcrypt`, Python `crypt(3)`
+  blowfish, and only then the legacy Caddy image. `apache2-utils` is added to
+  the auto-installed base packages, and generated hashes are validated
+  (`$2a$/$2b$/$2y$`, cost prefix + 53 chars) before use.
+- Compose preflight now accepts the 5.x plugin version line.
+- Gateway Host guard runs before Basic Auth (Caddyfile `route` block).
+- Interactive answers strip CR/CRLF and surrounding whitespace before
+  `confirm` defaults are applied.
+- Installer prompts and error messages localized to Chinese.
+
 ### Added
 
 - One-command automated install (no manual pre-checks required):

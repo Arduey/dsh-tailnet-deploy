@@ -65,7 +65,7 @@ fetch_source_git() {
     git -C "$tmp" init -q
     git -C "$tmp" remote add origin "https://github.com/${DSH_SOURCE_REPO}.git"
     # HTTP/1.1 avoids GnuTLS recv errors seen with some HTTP/2 endpoints.
-    git -C "$tmp" -c http.version=HTTP/1.1 fetch --depth 1 origin "$DSH_SOURCE_COMMIT" >&2
+    git -C "$tmp" -c http.version=HTTP/1.1 fetch --progress --depth 1 origin "$DSH_SOURCE_COMMIT" >&2
     git -C "$tmp" -c advice.detachedHead=false checkout -q FETCH_HEAD
     test "$(git -C "$tmp" rev-parse HEAD)" = "$DSH_SOURCE_COMMIT"
   ); then
@@ -82,7 +82,7 @@ fetch_source_url() {
   local url="$1" dest="$2" tmpdir archive
   tmpdir="$(mktemp -d)"
   archive="$tmpdir/source.tar.gz"
-  if curl -4 -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 600 \
+  if curl -4 -fSL --progress-bar --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 600 \
       -o "$archive" "$url"; then
     if extract_tarball "$archive" "$dest"; then
       rm -rf "$tmpdir"

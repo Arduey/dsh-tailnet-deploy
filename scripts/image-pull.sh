@@ -56,6 +56,19 @@ image_digest_sha256() {
   image_digests "$img" | awk -F@ 'NF==2 {print $2; exit}'
 }
 
+# Keep Docker attached to the user's terminal when one is available so its
+# per-layer progress bars remain live even though install.sh tees its log.
+# In non-interactive runs, keep Docker's plain progress output on stdout.
+pull_image_with_progress() {
+  local img="$1"
+  log "正在拉取镜像层（实时显示各层进度）：$img"
+  if have_tty; then
+    docker pull "$img" >"$DSH_TTY_DEVICE" 2>&1
+  else
+    docker pull "$img"
+  fi
+}
+
 verify_pinned_digest() {
   local img="$1" pin="$2" digest
   digest="$(image_digest_sha256 "$img")"
@@ -140,7 +153,8 @@ pull_dsh_image() {
     img="${repo}:${DSH_IMAGE_VERSION}"
     tried+=("$img")
     log "拉取 DSH 镜像：$img"
-    if docker pull "$img" >/dev/null 2>&1; then
+    if pull_image_with_progress "$img"; then
+      log "镜像下载完成，正在校验架构、版本标签和固定 digest：$img"
       if verify_dsh_image "$img"; then
         file_env_set "$DSH_COMPOSE_ENV" DSH_IMAGE_REPOSITORY "$repo"
         file_env_set "$DSH_STATE_ENV" DSH_IMAGE_DIGEST_RESOLVED "$(image_digest_sha256 "$img")"
@@ -213,7 +227,7 @@ build_caddy_from_official_binary() {
   work="$(mktemp -d)"
   archive="$work/caddy.tar.gz"
   log "从 GitHub Releases 下载官方 Caddy ${ver} 二进制"
-  if ! curl -4 -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 300 -o "$archive" "$url"; then
+  if ! curl -4 -fSL --progress-bar --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 300 -o "$archive" "$url"; then
     err "下载失败：$url"
     rm -rf "$work"
     return 1
@@ -303,10 +317,13 @@ pull_caddy_image() {
   fi
 
   log "从 Docker Hub 拉取 Caddy 镜像：$img"
-  if docker pull "$img" >/dev/null 2>&1 && verify_caddy_image "$img"; then
-    file_env_set "$DSH_COMPOSE_ENV" DSH_CADDY_IMAGE "$img"
-    file_env_set "$DSH_STATE_ENV" DSH_CADDY_SOURCE "dockerhub"
-    return 0
+  if pull_image_with_progress "$img"; then
+    log "镜像下载完成，正在校验架构、Caddy 版本和固定 digest：$img"
+    if verify_caddy_image "$img"; then
+      file_env_set "$DSH_COMPOSE_ENV" DSH_CADDY_IMAGE "$img"
+      file_env_set "$DSH_STATE_ENV" DSH_CADDY_SOURCE "dockerhub"
+      return 0
+    fi
   fi
   warn "Caddy 从 Docker Hub 拉取失败，尝试 GitHub Release 归档"
 
@@ -320,7 +337,7 @@ pull_caddy_image() {
     url="${release_template//\{arch\}/amd64}"
     local tmpdir
     tmpdir="$(mktemp -d)"
-    if curl -4 -fsSL --retry 3 --connect-timeout 10 --max-time 600 -o "$tmpdir/caddy.tar.gz" "$url"; then
+    if curl -4 -fSL --progress-bar --retry 3 --connect-timeout 10 --max-time 600 -o "$tmpdir/caddy.tar.gz" "$url"; then
       if loaded="$(load_image_archive "$tmpdir/caddy.tar.gz")" && verify_caddy_image "$loaded"; then
         rm -rf "$tmpdir"
         file_env_set "$DSH_COMPOSE_ENV" DSH_CADDY_IMAGE "$loaded"

@@ -41,6 +41,16 @@ timestamp() { date +%Y%m%d-%H%M%S; }
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
 need_cmd() { have_cmd "$1" || die "缺少必需命令：$1"; }
 
+assert_compose_project_available() {
+  local project="$1" containers
+  if ! containers="$(docker ps -aq --filter "label=com.docker.compose.project=${project}" 2>/dev/null)"; then
+    die "无法检查 Docker Compose 项目 '${project}' 是否已有容器；为避免覆盖，安装已停止。"
+  fi
+  if [[ -n "$containers" ]]; then
+    die "Docker Compose 项目 '${project}' 已存在容器。请换一个 --project-name，或手动清理该项目；本安装器不会触碰它。"
+  fi
+}
+
 require_root() {
   [[ "${EUID:-$(id -u)}" -eq 0 ]] || die "该命令必须以 root 身份运行"
 }
@@ -232,6 +242,147 @@ compose_volume_names() {
 
 compose_container_id() {
   dsh_compose ps -q "$1" 2>/dev/null | head -n1
+}
+
+# ---------------------------------------------------------------------------
+# Host port helpers
+# ---------------------------------------------------------------------------
+# Validate a decimal TCP port before using it in arithmetic or a socket probe.
+valid_host_port() {
+  local port="${1:-}"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] || return 1
+  (( 10#$port >= 1 && 10#$port <= 65535 ))
+}
+
+# True when something is already bound to <port> on the host. Prefers ss
+# (Linux); falls back to a TCP connect probe via bash /dev/tcp so it still
+# works on systems without ss (and matches what Docker's port binding sees).
+port_in_use() {
+  local port="$1" listeners
+  if have_cmd ss; then
+    listeners="$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E "[:.]${port}$" || true)"
+    [[ -n "$listeners" ]]
+    return
+  fi
+  (exec 3<>"/dev/tcp/127.0.0.1/${port}") 2>/dev/null && { exec 3>&- 2>/dev/null || true; return 0; }
+  return 1
+}
+
+port_is_reserved() {
+  local wanted="$1" candidate
+  shift
+  for candidate in "$@"; do
+    [[ "$candidate" == "$wanted" ]] && return 0
+  done
+  return 1
+}
+
+# True when a running, managed container in this Compose project owns <port>.
+# During updates, its existing host binding is expected and must not trigger a
+# new port selection. Unmanaged containers never receive this exception.
+dsh_owns_host_port() {
+  local port="$1" svc cid bindings
+  have_cmd docker && have_cmd jq || return 1
+  for svc in deepseek-harness vpn-gateway; do
+    cid="$(compose_container_id "$svc" || true)"
+    [[ -n "$cid" ]] || continue
+    container_is_managed "$cid" || continue
+    bindings="$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$cid" 2>/dev/null)" || continue
+    if jq -e --arg p "$port" '[.[]? | .[]? | .HostPort] | index($p) != null' <<<"$bindings" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+port_is_in_use_by_other() {
+  local port="$1"
+  port_in_use "$port" || return 1
+  dsh_owns_host_port "$port" && return 1
+  return 0
+}
+
+# Find the first free loopback port starting at <start>, skipping <used...>.
+find_free_port() {
+  local start="${1:-}" p used candidate limit
+  shift || true
+  valid_host_port "$start" || return 1
+  p="$((10#$start))"
+  limit=$((p + 200))
+  (( limit <= 65535 )) || limit=65535
+  while (( p <= limit )); do
+    used=0
+    for candidate in "$@"; do
+      [[ "$p" == "$candidate" ]] && used=1
+    done
+    if [[ "$used" == "0" ]] && ! port_in_use "$p"; then
+      printf '%s' "$p"
+      return 0
+    fi
+    p=$((p + 1))
+  done
+  return 1
+}
+
+# If a host port needed by the stack is already occupied (by another service
+# or another DSH endpoint), pick the next free loopback port and persist it
+# into compose.env. DSH_PORT is canonical because the upstream Compose file
+# uses it for the Web mapping; DSH_WEB_PORT remains a synchronized alias for
+# healthchecks and older configs. Set DSH_PORT_AUTO=0 to disable avoidance.
+ensure_free_ports() {
+  local web desktop gateway new old_web_port old_web_alias old_desktop old_gateway port
+  local -a reserved=()
+
+  web="${DSH_PORT:-${DSH_WEB_PORT:-3080}}"
+  desktop="${DSH_DESKTOP_PORT:-6080}"
+  gateway="${DSH_GATEWAY_PORT:-8080}"
+  for port in "$web" "$desktop" "$gateway"; do
+    valid_host_port "$port" || die "无效的宿主机端口：$port（必须是 1–65535 的整数）"
+  done
+  web="$((10#$web))"
+  desktop="$((10#$desktop))"
+  gateway="$((10#$gateway))"
+
+  if [[ "${DSH_PORT_AUTO:-1}" != "1" ]]; then
+    return 0
+  fi
+
+  old_web_port="${DSH_PORT:-}"
+  old_web_alias="${DSH_WEB_PORT:-}"
+  old_desktop="${DSH_DESKTOP_PORT:-}"
+  old_gateway="${DSH_GATEWAY_PORT:-}"
+
+  if port_is_in_use_by_other "$web" || port_is_reserved "$web" "${reserved[@]}"; then
+    (( web < 65535 )) || die "找不到可用的 Web 端口（端口范围已到 65535）"
+    new="$(find_free_port "$((web + 1))" "${reserved[@]}")" || die "找不到可用的 Web 端口（尝试过 $web+）"
+    warn "端口 $web 已被占用，DSH Web 改用 $new"
+    web="$new"
+  fi
+  reserved+=("$web")
+
+  if port_is_in_use_by_other "$desktop" || port_is_reserved "$desktop" "${reserved[@]}"; then
+    (( desktop < 65535 )) || die "找不到可用的 noVNC 端口（端口范围已到 65535）"
+    new="$(find_free_port "$((desktop + 1))" "${reserved[@]}")" || die "找不到可用的 noVNC 端口（尝试过 $desktop+）"
+    warn "端口 $desktop 已被占用，noVNC 改用 $new"
+    desktop="$new"
+  fi
+  reserved+=("$desktop")
+
+  if port_is_in_use_by_other "$gateway" || port_is_reserved "$gateway" "${reserved[@]}"; then
+    (( gateway < 65535 )) || die "找不到可用的网关端口（端口范围已到 65535）"
+    new="$(find_free_port "$((gateway + 1))" "${reserved[@]}")" || die "找不到可用的网关端口（尝试过 $gateway+）"
+    warn "端口 $gateway 已被占用，Caddy 网关改用 $new"
+    gateway="$new"
+  fi
+
+  DSH_PORT="$web"
+  DSH_WEB_PORT="$web"
+  DSH_DESKTOP_PORT="$desktop"
+  DSH_GATEWAY_PORT="$gateway"
+  [[ "$old_web_port" == "$web" ]] || file_env_set "$DSH_COMPOSE_ENV" DSH_PORT "$web"
+  [[ "$old_web_alias" == "$web" ]] || file_env_set "$DSH_COMPOSE_ENV" DSH_WEB_PORT "$web"
+  [[ "$old_desktop" == "$desktop" ]] || file_env_set "$DSH_COMPOSE_ENV" DSH_DESKTOP_PORT "$desktop"
+  [[ "$old_gateway" == "$gateway" ]] || file_env_set "$DSH_COMPOSE_ENV" DSH_GATEWAY_PORT "$gateway"
 }
 
 # Emit "logical_key<TAB>actual_volume_name" for every named volume in the

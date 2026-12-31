@@ -76,6 +76,8 @@ Debian 13（amd64）上的 **DeepSeek Harness（DSH）Docker Compose 一键部�
 | DSH 镜像 | GHCR → Docker Hub → 手动 `docker save` 归档（校验架构、label、digest） |
 | Caddy 镜像 | 本地已有 → Docker Hub → GitHub Release 归档 → **官方 Caddy 二进制（SHA512 pin）+ 本机 FROM scratch 构建镜像** → 手动归档 |
 
+下载阶段会显示实时进度：镜像拉取显示 Docker 各层进度，下载完成后会单独提示架构、版本标签与固定 digest 校验；源码、Caddy 发布归档、官方二进制、APT 软件包及签名密钥下载也会显示进度。安装日志仍会记录常规步骤信息。
+
 官方二进制路线只需要 GitHub 可达，因此无法访问 Docker Hub 的主机也能自动获得经过校验的网关。交互提示从 `/dev/tty` 读取，`curl ... | sudo bash` 仍可交互。
 
 ## 快速开始
@@ -163,8 +165,9 @@ bash install.sh --restore /root/dsh-migration-YYYYMMDD.tar.gz
 
 - `DSH_SOURCE_COMMIT=f805de1c63f9f605726b66bb142f5e2a35a6f014`
 - `DSH_VERSION=0.4.0-rc.1`、`DSH_IMAGE_VERSION=0.4.0-rc.1-r2`
-- `DSH_IMAGE_DIGEST_AMD64=`（待真实主机验证后填写）
+- `DSH_IMAGE_DIGEST_AMD64=sha256:73a7494cbafb5fb97101a110b96f9e104f0b69fc17e48793a6cd3f72b5768cf9`（已在 Debian 13 amd64 拉取并确认 `linux/amd64`）
 - `DSH_CADDY_IMAGE_DOCKERHUB=docker.io/library/caddy:2.11.4-alpine`
+- `DSH_CADDY_DIGEST_AMD64=sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b`（已确认 `linux/amd64`，镜像内 Caddy 报告 `v2.11.4`）
 - `DSH_CADDY_RELEASE_URL_TEMPLATE`（首次发布前为 `OWNER` 占位）
 
 ## 安全模型
@@ -182,22 +185,26 @@ DSH 是单用户、可执行代码的 Agent 环境，网关**不会**让它变�
 
 ## 验证状态
 
-已在本地（无 Docker 环境）完成：
+已完成：
 
 - [x] 全部 shell 脚本通过 `bash -n` 与 ShellCheck 0.12（`--severity=warning`）。
 - [x] 编写纯逻辑测试（test-download、带 stub Docker 的 test-cleanup、test-backup、test-restore、bootstrap 计划 dry-run、单文件安装器生成 + `--help`），由 CI 执行。
 - [x] Compose 校验 workflow 渲染合并配置，并断言端口仅绑定回环、加固项存在、无禁止用法。
 - [x] 已对照官方 `caddy_2.11.4_checksums.txt` 核实 Caddy v2.11.4 linux amd64 发布包地址与 SHA512。
 - [x] 已确认 Tailscale 的 Debian `trixie` / `bookworm` APT 源文件可用。
+- [x] 已在 Debian 13 amd64 主机成功拉取 GHCR DSH 镜像并确认架构为 `linux/amd64`；RepoDigest 已写入默认配置。
+- [x] 已检查 DSH 镜像标签：OCI version 为 `0.4.0-rc.1-r2`，npm label 为 `@deepseek-ai/dsh@0.4.0-rc.1`。
 
-**尚未验证 —— 必须在真实 Debian 13 amd64 主机上完成后才能发布 v1.0.0：**
+- [x] 已在参考主机从 Docker Hub 拉取 Caddy 镜像，确认平台为 `linux/amd64`、镜像内版本为 `v2.11.4`，并将匹配的 RepoDigest 固定到 `DSH_CADDY_DIGEST_AMD64`。
+- [x] 已验证 Caddy GitHub Release 归档：SHA-256 校验通过，镜像成功加载；确认平台为 `amd64`、RepoDigest 与固定值一致，Caddy 报告 `v2.11.4`。
 
-- [ ] `docker pull ghcr.io/runzhliu/deepseek-harness:0.4.0-rc.1-r2`（架构、label、RepoDigest），并填写 `DSH_IMAGE_DIGEST_AMD64`。
-- [ ] 在参考主机验证 Caddy 全部路线：Docker Hub 拉取、GitHub Release 归档、SHA512 pin 的官方二进制本机构建的 FROM scratch 镜像（确认无 libc 也能运行且报告 v2.11.4）。
+**发布 v1.0.0 前仍需在真实 Debian 13 amd64 主机验证：**
+
+- [x] 已校验官方 Caddy 二进制 SHA512，并在 Debian 13 amd64 上构建、运行 FROM scratch 测试镜像；确认架构为 `amd64`，版本报告 `v2.11.4`。
 - [ ] 在干净的 Debian 13 主机验证 `scripts/bootstrap.sh`：全新安装 Docker、仅装 compose 插件、全新安装 Tailscale 与 `tailscale up`。
 - [ ] 单文件安装器通过 `curl | sudo bash` 的完整端到端安装（`/dev/tty` 交互）。
 - [ ] Tailscale Serve → 回环 Caddy → DSH 全链路：HTTPS、Host 透传、Basic Auth、DSH Token/Cookie 交换、Secure Cookie、noVNC WebSocket、错误 Host 返回 421、拒绝 Funnel、公网端口边界。
-- [ ] `caddy:2.11.4-alpine` 能通过 `caddy validate` 解析 Caddyfile。
+- [x] 已在参考主机用 `caddy:2.11.4-alpine` 执行 `caddy validate`，Caddyfile 校验通过（`Valid configuration`）；格式提醒不影响校验结果。
 - [ ] 全新安装、`dshctl update` 升级、`dshctl rollback` 回滚。
 - [ ] 备份校验，以及第二台全新 Debian 13 服务器恢复测试；确认 DSH 会话、插件、凭据、Workspace 保留。
 - [ ] 失败回滚测试，确认不影响其他 Docker 项目。

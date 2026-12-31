@@ -8,6 +8,11 @@ and the project uses semantic versioning with pre-release tags.
 
 ### Fixed
 
+- Download progress is visible for DSH/Caddy image pulls, source and Caddy
+  archives, the official Caddy binary, and bootstrap package/key downloads.
+  Docker image pulls stay attached to the controlling terminal for live layer
+  progress even while the installer writes its log; image verification is
+  announced separately after download completes.
 - **Gateway password hashing on Caddy 2.11.x**: the Caddy CLI no longer ships
   `hash-password`, so `docker run … caddy hash-password` always failed with
   `生成 bcrypt 哈希失败`. Hashing now happens locally with ordered strategies:
@@ -82,10 +87,18 @@ and the project uses semantic versioning with pre-release tags.
 
 ### Known limitations / pending verification
 
-- Not yet validated on a real Debian 13 amd64 server. Outstanding items are
-  listed in both READMEs under "Verification status".
-- `DSH_IMAGE_DIGEST_AMD64` and `DSH_CADDY_DIGEST_AMD64` are empty until
-  verified on a real host; `OWNER/dsh-tailnet-deploy` is replaced by
-  `scripts/publish.sh` and by the release workflow when packaging.
+- The DSH image was pulled, its `linux/amd64` RepoDigest pinned, and its OCI
+  version and npm labels checked on a real Debian 13 amd64 host. Remaining host
+  validation items are listed in both READMEs under "Verification status".
+- The Caddy `2.11.4-alpine` image was pulled from Docker Hub and verified as
+  `linux/amd64` on the reference host; `caddy version` reported `v2.11.4`. Its
+  matching RepoDigest `sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b`
+  is pinned in `DSH_CADDY_DIGEST_AMD64`. The GitHub Release archive also passed
+  its SHA-256 check and loaded with the same platform, version, and RepoDigest.
+  The SHA512-pinned official Caddy binary was also verified by building and
+  running a FROM-scratch test image on Debian 13 amd64; it reported `v2.11.4`
+  without libc. The project Caddyfile passed `caddy validate` on the pinned
+  image; its formatting warning was non-blocking. `OWNER/dsh-tailnet-deploy` is
+  replaced by `scripts/publish.sh` and by the release workflow when packaging.
 - Lossless migration will only be claimed after a restore test on a second
   clean server.

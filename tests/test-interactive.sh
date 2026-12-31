@@ -81,6 +81,56 @@ assert_contains "$prompts" "现在开始安装？" "start prompt is Chinese"
 assert_not_contains "$prompts" "Continue with" "old English prompt removed"
 assert_not_contains "$prompts" "Gateway password" "old English password prompt removed"
 
+t_begin "existing Compose project is checked before installer prompts"
+first_project_check_line="$(grep -nF 'assert_compose_project_available "$DSH_PROJECT_NAME"' "$PROJECT_DIR/install.sh" | head -n1 | cut -d: -f1)"
+collect_options_line="$(grep -nF '  collect_options' "$PROJECT_DIR/install.sh" | head -n1 | cut -d: -f1)"
+if [[ -n "$first_project_check_line" && -n "$collect_options_line" && "$first_project_check_line" -lt "$collect_options_line" ]]; then
+  t_ok "existing project is checked before collect_options"
+else
+  t_fail "existing project check must precede collect_options (check=${first_project_check_line:-missing}, collect=${collect_options_line:-missing})"
+fi
+second_project_check_line="$(grep -nF 'assert_compose_project_available "$DSH_PROJECT_NAME"' "$PROJECT_DIR/install.sh" | tail -n1 | cut -d: -f1)"
+if [[ -n "$second_project_check_line" && "$second_project_check_line" -gt "$collect_options_line" ]]; then
+  t_ok "project is checked again immediately before setup"
+else
+  t_fail "project check must repeat after collect_options to reduce the race window"
+fi
+
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/docker" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$1" == "ps" && "$2" == "-aq" && "$3" == "--filter" ]]; then
+  [[ "${FAKE_DOCKER_PS_EXIT:-0}" == "0" ]] || exit "$FAKE_DOCKER_PS_EXIT"
+  printf '%s\n' "${FAKE_DOCKER_PS_OUTPUT:-}"
+  exit 0
+fi
+exit 99
+FAKE
+chmod +x "$WORK/fakebin/docker"
+rc=0
+out="$(PATH="$WORK/fakebin:$PATH" FAKE_DOCKER_PS_OUTPUT='' bash -c '
+  set -Eeuo pipefail
+  source "$1/scripts/common.sh"
+  assert_compose_project_available dsh
+' _ "$PROJECT_DIR" 2>&1)" || rc=$?
+assert_eq "$rc" "0" "empty project passes availability check"
+rc=0
+out="$(PATH="$WORK/fakebin:$PATH" FAKE_DOCKER_PS_OUTPUT='existing-container-id' bash -c '
+  set -Eeuo pipefail
+  source "$1/scripts/common.sh"
+  assert_compose_project_available dsh
+' _ "$PROJECT_DIR" 2>&1)" || rc=$?
+assert_ne "$rc" "0" "existing project is rejected"
+assert_contains "$out" "项目 'dsh' 已存在容器" "existing project error is clear"
+rc=0
+out="$(PATH="$WORK/fakebin:$PATH" FAKE_DOCKER_PS_EXIT=1 bash -c '
+  set -Eeuo pipefail
+  source "$1/scripts/common.sh"
+  assert_compose_project_available dsh
+' _ "$PROJECT_DIR" 2>&1)" || rc=$?
+assert_ne "$rc" "0" "Docker query failure is rejected closed"
+assert_contains "$out" "无法检查 Docker Compose 项目 'dsh'" "Docker query failure is reported"
+
 t_begin "other interaction prompts are Chinese"
 for f in scripts/bootstrap.sh scripts/download.sh scripts/image-pull.sh scripts/cleanup.sh scripts/migrate.sh scripts/restore.sh uninstall.sh; do
   if grep -qE '"(Continue|Apply|Connect|Gateway|Choose|Host|Encryption|Decryption|Delete|Type|Expose|Start)' <<<"$(grep -nE '(confirm|prompt_value|tty_prompt|tty_prompt_secret) "' "$PROJECT_DIR/$f")"; then

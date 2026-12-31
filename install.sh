@@ -375,6 +375,9 @@ run_install() {
 
   step "[3/14] Docker Compose 检查"
   bash "$SCRIPT_DIR/scripts/preflight.sh" compose || die "Docker Compose 检查未通过"
+  # Refuse an existing project before network checks and interactive questions.
+  # The project name is already known from defaults or --project-name.
+  assert_compose_project_available "$DSH_PROJECT_NAME"
 
   step "[4/14] 磁盘空间检查"
   bash "$SCRIPT_DIR/scripts/preflight.sh" disk || die "磁盘可用空间不足"
@@ -391,11 +394,11 @@ run_install() {
   # --- Steps 7-10: interactive choices -------------------------------------
   collect_options
 
-  # --- Prepare install directories and manifest ----------------------------
-  if [[ -n "$(docker ps -aq --filter "label=com.docker.compose.project=${DSH_PROJECT_NAME}" 2>/dev/null)" ]]; then
-    die "Docker Compose 项目 '${DSH_PROJECT_NAME}' 已存在容器。请换一个 --project-name，或手动清理该项目；本安装器不会触碰它。"
-  fi
+  # Repeat immediately before setup to catch containers created during the
+  # remaining preflight and interactive prompts.
+  assert_compose_project_available "$DSH_PROJECT_NAME"
 
+  # --- Prepare install directories and manifest ----------------------------
   manifest_init "installing"
   ROLLBACK_ARMED=1
 

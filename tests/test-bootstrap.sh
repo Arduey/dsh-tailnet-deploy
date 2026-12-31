@@ -25,6 +25,10 @@ assert_contains "$src" "docker-compose-plugin" "compose plugin is installed from
 assert_contains "$src" "pkgs.tailscale.com/stable/debian" "Tailscale official APT source is used"
 assert_contains "$src" "--force-confdef" "apt runs non-interactively without clobbering configs"
 assert_contains "$src" "--no-install-recommends" "apt installs minimal packages"
+assert_contains "$src" "apt-get update -y || return 1" "apt update output remains visible"
+assert_contains "$src" "apt-get install -y --no-install-recommends" "apt install output remains visible"
+assert_not_contains "$src" "apt-get install -y -q" "apt install does not suppress download progress"
+assert_contains "$src" "curl -fSL --progress-bar" "APT signing-key downloads show a progress bar"
 assert_contains "$src" "NEED_DOCKER=0" "Docker install is conditional on Docker being absent"
 assert_contains "$src" "已有 Docker Engine 保持不动" "compose-only path keeps existing Docker"
 

@@ -96,4 +96,51 @@ else
 fi
 assert_contains "$ip" "_is_bcrypt_hash" "generated hash is validated"
 
+t_begin "downloads and image pulls show progress before verification"
+dl="$(cat "$PROJECT_DIR/scripts/download.sh")"
+assert_contains "$ip" 'docker pull "$img" >"$DSH_TTY_DEVICE" 2>&1' "image pull uses the controlling terminal for live layer progress"
+assert_contains "$ip" 'docker pull "$img"' "image pull output remains visible when no TTY is available"
+assert_not_contains "$ip" 'docker pull "$img" >/dev/null 2>&1' "image pull progress is not discarded"
+assert_contains "$ip" "正在拉取镜像层（实时显示各层进度）" "image layer progress is announced"
+assert_contains "$ip" "镜像下载完成，正在校验架构、版本标签和固定 digest" "DSH verification stage is announced"
+assert_contains "$ip" "镜像下载完成，正在校验架构、Caddy 版本和固定 digest" "Caddy verification stage is announced"
+assert_contains "$ip" "--progress-bar" "Caddy release downloads show a progress bar"
+assert_contains "$dl" "--progress-bar" "source archive downloads show a progress bar"
+assert_contains "$dl" "fetch --progress --depth 1" "git source fetch shows transfer progress"
+
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/docker" <<'FAKE'
+#!/usr/bin/env bash
+if [[ "$1" == "pull" ]]; then
+  printf 'FAKE_DOCKER_PULL_PROGRESS layer 1: 100%%\n'
+  exit "${FAKE_DOCKER_PULL_EXIT:-0}"
+fi
+if [[ "$1" == "image" && "$2" == "inspect" ]]; then
+  case "$4" in
+    '{{.Architecture}}') printf 'amd64\n' ;;
+    *'org.opencontainers.image.version'*) printf '0.4.0-rc.1-r2\n' ;;
+    *'io.github.runzhliu.deepseek-harness.upstream.npm'*) printf '@deepseek-ai/dsh@0.4.0-rc.1\n' ;;
+    *RepoDigests*) printf 'ghcr.io/runzhliu/deepseek-harness@sha256:73a7494cbafb5fb97101a110b96f9e104f0b69fc17e48793a6cd3f72b5768cf9\n' ;;
+    *) exit 1 ;;
+  esac
+  exit 0
+fi
+exit 1
+FAKE
+chmod +x "$WORK/fakebin/docker"
+t_begin "image pull progress stays visible with and without a controlling terminal"
+rc=0
+out="$(PATH="$WORK/fakebin:$PATH" DSH_BASE_DIR="$WORK/base-no-tty" DSH_TTY_DEVICE="$WORK/missing-tty" \
+  bash "$PROJECT_DIR/scripts/image-pull.sh" dsh 2>&1)" || rc=$?
+assert_eq "$rc" "0" "image pull succeeds without a controlling terminal"
+assert_contains "$out" "FAKE_DOCKER_PULL_PROGRESS" "non-TTY image layer output remains visible"
+assert_contains "$out" "镜像下载完成，正在校验架构、版本标签和固定 digest" "verification is reported after pull"
+touch "$WORK/fake-tty"
+rc=0
+out="$(PATH="$WORK/fakebin:$PATH" DSH_BASE_DIR="$WORK/base-tty" DSH_TTY_DEVICE="$WORK/fake-tty" \
+  bash "$PROJECT_DIR/scripts/image-pull.sh" dsh 2>&1)" || rc=$?
+assert_eq "$rc" "0" "image pull succeeds with a controlling terminal"
+assert_not_contains "$out" "FAKE_DOCKER_PULL_PROGRESS" "TTY image progress bypasses tee for live rendering"
+assert_contains "$(cat "$WORK/fake-tty")" "FAKE_DOCKER_PULL_PROGRESS" "TTY receives Docker layer progress directly"
+
 t_end

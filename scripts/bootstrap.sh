@@ -150,13 +150,13 @@ apt_update_once() {
   if [[ "$APT_UPDATED" == "1" ]]; then
     return 0
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get update -y -q || return 1
+  DEBIAN_FRONTEND=noninteractive apt-get update -y || return 1
   APT_UPDATED=1
 }
 
 apt_install() {
   apt_update_once || return 1
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     -o Dpkg::Options::=--force-confdef \
     -o Dpkg::Options::=--force-confold "$@" || return 1
 }
@@ -169,7 +169,7 @@ ensure_docker_apt_source() {
   fi
   log "添加 Docker 官方 APT 源（suite: ${OS_CODENAME}）"
   install -m 0755 -d /etc/apt/keyrings
-  curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
+  curl -fSL --progress-bar --retry 3 --connect-timeout 10 --max-time 60 \
     https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc || {
       err "下载 Docker APT 签名密钥失败"
       return 1
@@ -189,7 +189,7 @@ ensure_tailscale_apt_source() {
   fi
   log "添加 Tailscale 官方 APT 源（suite: ${OS_CODENAME}）"
   install -m 0755 -d /usr/share/keyrings
-  curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 \
+  curl -fSL --progress-bar --retry 3 --connect-timeout 10 --max-time 60 \
     "https://pkgs.tailscale.com/stable/debian/${OS_CODENAME}.noarmor.gpg" \
     -o /usr/share/keyrings/tailscale-archive-keyring.gpg || {
       err "下载 Tailscale APT 签名密钥失败"

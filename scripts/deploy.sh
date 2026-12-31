@@ -142,7 +142,9 @@ main() {
     tailscale-serve) apply_tailscale_serve ;;
     remove-tailscale-serve) remove_tailscale_serve ;;
     up)
+      load_deploy_env
       render_caddyfile
+      ensure_free_ports
       compose_up
       record_runtime_resources
       apply_tailscale_serve

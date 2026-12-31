@@ -92,6 +92,11 @@ plan of only the missing pieces, then applies it (one confirmation; skipped by
 - Tailscale from `pkgs.tailscale.com` when absent, then `tailscale up`
   (interactive browser login, or `DSH_TAILSCALE_AUTHKEY`, or `TS_AUTHKEY`).
 
+Downloads show live progress: Docker image pulls display per-layer progress,
+then print a separate image verification stage; source, Caddy release/binary,
+APT package and signing-key downloads also show progress. The installer still
+records its regular step output in the log.
+
 Safety rules enforced by the scripts: no `apt remove/purge` of Docker, no
 reinstall of an existing Docker Engine, no `docker system prune` /
 `docker volume prune`, no changes to other Docker projects.
@@ -199,8 +204,9 @@ Pinned values live in `config/defaults.env`:
 
 - `DSH_SOURCE_COMMIT=f805de1c63f9f605726b66bb142f5e2a35a6f014`
 - `DSH_VERSION=0.4.0-rc.1`, `DSH_IMAGE_VERSION=0.4.0-rc.1-r2`
-- `DSH_IMAGE_DIGEST_AMD64=` (empty until verified on a real host)
+- `DSH_IMAGE_DIGEST_AMD64=sha256:73a7494cbafb5fb97101a110b96f9e104f0b69fc17e48793a6cd3f72b5768cf9` (pulled and verified as `linux/amd64` on Debian 13)
 - `DSH_CADDY_IMAGE_DOCKERHUB=docker.io/library/caddy:2.11.4-alpine`
+- `DSH_CADDY_DIGEST_AMD64=sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b` (verified as `linux/amd64`; Caddy reports `v2.11.4`)
 - `DSH_CADDY_RELEASE_URL_TEMPLATE` (placeholder `OWNER` until the first release)
 
 ## Security model
@@ -225,7 +231,7 @@ boundaries:
 
 ## Verification status
 
-Checked so far (local, without Docker):
+Completed checks:
 
 - [x] All shell scripts pass `bash -n` and ShellCheck 0.12 (`--severity=warning`).
 - [x] Pure-logic tests (`tests/test-download.sh`, test-cleanup with a stub
@@ -236,14 +242,23 @@ Checked so far (local, without Docker):
 - [x] Caddy v2.11.4 linux amd64 release tarball URL and its SHA512 exist and
       were checked against the project's official `caddy_2.11.4_checksums.txt`.
 - [x] Tailscale APT source files for Debian `trixie` and `bookworm` exist.
+- [x] On a Debian 13 amd64 host, the GHCR DSH image pull succeeded and the
+      image was confirmed as `linux/amd64`; its RepoDigest is pinned below.
+- [x] Inspected the pulled DSH image labels on the reference host: OCI version
+      is `0.4.0-rc.1-r2` and npm label is `@deepseek-ai/dsh@0.4.0-rc.1`.
 
-**Not yet verified — required on a real Debian 13 amd64 host before v1.0.0:**
+- [x] On the reference host, pulled the Caddy image from Docker Hub, confirmed
+      `linux/amd64`, verified Caddy reports `v2.11.4`, and pinned its matching
+      RepoDigest in `DSH_CADDY_DIGEST_AMD64`.
+- [x] Verified the Caddy GitHub Release archive: its SHA-256 check passed and
+      the image loaded successfully; confirmed `amd64`, matching pinned
+      RepoDigest, and Caddy version `v2.11.4`.
 
-- [ ] `docker pull ghcr.io/runzhliu/deepseek-harness:0.4.0-rc.1-r2`
-      (architecture, labels, RepoDigest) and filling `DSH_IMAGE_DIGEST_AMD64`.
-- [ ] Caddy routes on the reference host: Docker Hub pull, GitHub Release
-      archive, and the SHA512-pinned official binary built into a FROM-scratch
-      image (verify it runs without libc and reports v2.11.4).
+**Still to verify on a real Debian 13 amd64 host before v1.0.0:**
+
+- [x] Verified the official Caddy binary SHA512 and built and ran a FROM-scratch
+      test image on Debian 13 amd64; confirmed `amd64` and Caddy `v2.11.4`. The
+      binary ran without libc.
 - [ ] `scripts/bootstrap.sh` on a clean Debian 13 host: fresh Docker install,
       compose-plugin-only install, fresh Tailscale install and `tailscale up`.
 - [ ] The single-file installer end to end over `curl | sudo bash`
@@ -251,7 +266,7 @@ Checked so far (local, without Docker):
 - [ ] Tailscale Serve → loopback Caddy → DSH chain: HTTPS, Host forwarding,
       Basic Auth, DSH token/cookie exchange, Secure cookie, noVNC WebSocket,
       wrong-Host 421, Funnel refusal, public port boundary.
-- [ ] Caddyfile parses on `caddy:2.11.4-alpine` (`caddy validate`).
+- [x] Validated the Caddyfile with `caddy:2.11.4-alpine` using `caddy validate`; Caddy reported `Valid configuration`. The formatting warning was non-blocking.
 - [ ] Fresh install, upgrade (`dshctl update`), rollback (`dshctl rollback`).
 - [ ] Backup verification and restore on a second, clean Debian 13 server;
       confirm DSH sessions, plugins, credentials and workspace survive.
